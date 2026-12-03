@@ -1,6 +1,6 @@
 # template-backend-jinja
 
-A Jinja front end for [template-protocol](https://github.com/egao1980/template-protocol) 0.2.2. It parses Jinja 3.1 source into the template IR, so any template-protocol emitter can render it. Jinja's scoping, `namespace()`, block `set`, macro calls in expressions, call blocks with parameters and recursive loops map straight onto the 0.2.0 IR. The first target is Hugging Face chat templates, rendered byte for byte as transformers' `apply_chat_template` does.
+A Jinja front end for [template-protocol](https://github.com/egao1980/template-protocol) 0.2.4. It parses Jinja 3.1 source into the template IR, so any template-protocol emitter can render it. Jinja's scoping, `namespace()`, block `set`, macro calls in expressions, call blocks with parameters and recursive loops map straight onto the 0.2.0 IR. The first target is Hugging Face chat templates, rendered byte for byte as transformers' `apply_chat_template` does.
 
 Loading the system registers two syntaxes:
 
@@ -20,6 +20,22 @@ It also registers the filters, tests, and string and dict methods that chat temp
  :add-generation-prompt t)
 ;; => "<|user|>Hi"
 ```
+
+## Limits
+
+Chat templates come from model files and users, so both environments are untrusted and get default limits (`*default-limits*`). Crossing one signals `template-limit-exceeded` (CONTINUE lifts that limit for the rest of the render):
+
+| Limit | Default | What it counts |
+|-------|---------|----------------|
+| `:loop-iterations` | 100000 | loop iterations in one render |
+| `:recursion` | 64 | depth of macro calls, call blocks and recursive loops |
+| `:output-size` | 16000000 | characters written |
+| `:value-size` | 16000000 | characters or elements of one string or list built by `*`, `+`, `~`, `join`, `str.join`, `indent`, `replace`, `sum`, `tojson(indent=)`; checked before building it |
+| `:integer-digits` | 4300 | digits of an integer built by `*` or `**` (Python's `int_max_str_digits`) |
+
+The committed chat templates and the Jinja corpus use at most 25 loop iterations, recursion depth 4, 2249 output characters, a 1556-character value and 4-digit integers. The defaults are sized for real conversations: a template walking 10000 messages several times, a 1M-token prompt (about 4 characters a token) four times over. `range()` keeps Jinja's sandbox rule: more than 100000 items is a `template-render-error` ("Range too big").
+
+Override per environment (`(make-hf-chat-environment :limits '(:output-size 4000000))`, key by key) or per render (`render-chat-template … :limits …`, or template-protocol's `render-template … :limits …`). A `nil` limit (no limit) is accepted only with `:profile :trusted`; a trusted environment gets no defaults.
 
 | System | |
 |--------|--|
