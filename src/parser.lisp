@@ -1,6 +1,7 @@
 (in-package #:template-backend-jinja)
 
-;;; Jinja → template-protocol 0.2.1 IR (0.2.0's ops). NORMATIVE for T1; tests/parser-test.lisp
+;;; Jinja → template-protocol 0.2.2 IR (0.2.0's ops; 0.2.2 lets break / continue
+;;; leave a block set). NORMATIVE for T1; tests/parser-test.lisp
 ;;; holds the tables. Grammar, precedence, literals and whitespace control
 ;;; are Jinja 3.1.6's. Scoping is template-protocol's (ir.lisp, SCOPES),
 ;;; which is Jinja's: the lowering never adds hidden variables, buffers or
@@ -98,7 +99,12 @@
 ;;;   {% break %} {% continue %}  (:break) (:continue); only with
 ;;;                  LOOP-CONTROLS, otherwise unknown tags. Only where the
 ;;;                  nearest enclosing for is not outside a generation, call
-;;;                  block, macro body or block set (SYNTAX ERRORS).
+;;;                  block or macro body (SYNTAX ERRORS). Inside a block set
+;;;                  (any depth of them) they lower as they stand, in the
+;;;                  :capture: template-protocol 0.2.2 lets them leave it
+;;;                  (the loop breaks or continues, the partial capture is
+;;;                  dropped, the set never happens; Jinja 3.1.6 does the
+;;;                  same: it compiles a block set inline with a local buffer).
 ;;;   {% raw %}…{% endraw %}      text
 ;;;   {% generation %}X{% endgeneration %}  (GENERATION-TAG only)
 ;;;                  (:let () . X'): transformers makes it a call block, so it
@@ -139,7 +145,7 @@
 ;;;                                    that tag's "{"
 ;;;   {% break %} / {% continue %} (LOOP-CONTROLS on) with no enclosing
 ;;;   for, or whose nearest enclosing for is outside a {% generation %},
-;;;   a call block body, a macro body or a block set
+;;;   a call block body or a macro body
 ;;;                                    that tag's "{". transformers
 ;;;                                    compiles generation and call blocks
 ;;;                                    to nested Python functions, so
@@ -148,9 +154,6 @@
 ;;;                                    / "'continue' not properly in loop",
 ;;;                                    at a line of the generated code; the
 ;;;                                    corpus records it as :compile-error).
-;;;                                    A block set is template-protocol's
-;;;                                    rule (no :break in a :capture); Jinja
-;;;                                    accepts that one.
 ;;;   an unexpected token in an expression
 ;;;                                    that token's first character
 ;;;   an unterminated string literal   its opening quote

@@ -42,14 +42,14 @@
                                         1 54  "break in if in generation")
     ("{% macro w() %}{{ caller() }}{% endmacro %}{% for x in xs %}{% call w() %}{% break %}{% endcall %}{% endfor %}"
                                         1 75  "break in call block")
-    ("{% for x in xs %}{% set y %}{% continue %}{% endset %}{% endfor %}"
-                                        1 29  "continue in block set")
     ("{% macro f() %}{% break %}{% endmacro %}" 1 16 "break in macro body")
     ("a\n{% break %}"                   2 1   "break outside a loop")
     ("{% if x %}{% continue %}{% endif %}" 1 11 "continue outside a loop"))
   "{% break %} / {% continue %} whose loop is outside a generation, call
-block, macro body or block set, or with no loop (parser.lisp, SYNTAX ERRORS):
-transformers cannot compile these.")
+block or macro body, or with no loop (parser.lisp, SYNTAX ERRORS):
+transformers cannot compile these. Inside a block set they are fine
+(template-protocol 0.2.2): parser-test and the corpus cases set-block-break*,
+set-block-continue*.")
 
 (defun check-syntax-error (syntax source line column what)
   (let ((c (handler-case (progn (tp:parse-template syntax source :name "bad.jinja") nil)

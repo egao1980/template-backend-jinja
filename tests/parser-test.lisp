@@ -219,7 +219,20 @@
       ,+loop-controls+)
      ("{% for x in xs %}{% break %}{% endfor %}"
       ((:for ("x" ,(v "xs")) ((:break))))
-      :hf-chat))))
+      :hf-chat)
+     ;; template-protocol 0.2.2: break / continue may leave a block set
+     ("{% for x in xs %}{% set y %}a{% if x %}{% break %}{% endif %}b{% endset %}{% endfor %}"
+      ((:for ("x" ,(v "xs"))
+             ((:set "y" (:capture (:text "a") (:if ,(v "x") ((:break))) (:text "b"))))))
+      ,+loop-controls+)
+     ("{% for x in xs %}{% set y %}{% set z %}{% continue %}{% endset %}{% endset %}{% endfor %}"
+      ((:for ("x" ,(v "xs"))
+             ((:set "y" (:capture (:set "z" (:capture (:continue))))))))
+      :hf-chat)
+     ("{% for x in xs %}{% set y | upper %}{% break %}{% endset %}{% endfor %}"
+      ((:for ("x" ,(v "xs"))
+             ((:set "y" (:filter "upper" (:capture (:break)))))))
+      ,+loop-controls+))))
 
 (deftest recursive-loops
   (check-table

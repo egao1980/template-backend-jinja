@@ -270,6 +270,16 @@ group("statements")([
     ("set-block-nested", "{% set a %}<{% set b %}in{% endset %}{{ b }}>{% endset %}{{ a }}", {}, {}),
     ("set-block-filter-chain", "{% set x | replace('a', 'b') | upper %}aa{% endset %}{{ x }}", {}, {}),
     ("set-block-scoped", "{% set a %}{% set z = 1 %}{{ z }}{% endset %}{{ a }}[{{ z }}]", {}, {}),
+    # {% break %} / {% continue %} inside a block set in a loop (template-protocol 0.2.2):
+    # the loop breaks or continues, the partial capture is dropped, no assignment.
+    ("set-block-break", "{% for i in [1, 2, 3] %}{% set x %}a{{ i }}{% if i == 2 %}{% break %}{% endif %}b{% endset %}[{{ x }}]{% endfor %}", {}, {"loop": True}),
+    ("set-block-continue", "{% for i in [1, 2, 3] %}{% set x %}a{{ i }}{% if i == 2 %}{% continue %}{% endif %}b{% endset %}[{{ x }}]{% endfor %}", {}, {"loop": True}),
+    ("set-block-break-keeps-value", "{% set ns = namespace(v='init') %}{% for i in [1, 2, 3] %}{% set ns.v %}a{{ i }}{% if i == 2 %}{% break %}{% endif %}b{% endset %}[{{ ns.v }}]{% endfor %}<{{ ns.v }}>", {}, {"loop": True}),
+    ("set-block-continue-output-kept", "{% for i in [1, 2, 3] %}<{{ i }}{% set x %}a{% if i == 2 %}{% continue %}{% endif %}{% endset %}{{ x }}>{% endfor %}|", {}, {"loop": True}),
+    ("set-block-nested-break", "{% for i in [1, 2, 3] %}{% set y %}o{{ i }}{% set x %}a{{ i }}{% if i == 2 %}{% break %}{% endif %}b{% endset %}({{ x }}){% endset %}[{{ y }}]{% endfor %}", {}, {"loop": True}),
+    ("set-block-filter-continue", "{% for i in [1, 2, 3] %}{% set x | upper %}a{{ i }}{% if i == 2 %}{% continue %}{% endif %}{% endset %}{{ x }}{% endfor %}", {}, {"loop": True}),
+    ("set-block-break-hf-chat", "{% for m in messages %}{% set x %}{{ m.role }}{% if loop.index == 2 %}{% break %}{% endif %};{% endset %}{{ x }}{% endfor %}", {"messages": MSGS}, {"syntax": "hf-chat"}),
+    ("set-block-continue-hf-chat", "{% set ns = namespace(s='') %}{% for m in messages %}{% set ns.s %}{{ ns.s }}{{ m.role[0] }}{% if m.role == 'user' %}{% continue %}{% endif %}{% endset %}{% endfor %}{{ ns.s }}", {"messages": MSGS}, {"syntax": "hf-chat"}),
     ("namespace", "{% set ns = namespace(found=false) %}{% for x in [1, 2, 3] %}{% if x == 2 %}{% set ns.found = true %}{% endif %}{% endfor %}{{ ns.found }}", {}, {}),
     ("namespace-counter", "{% set ns = namespace(n=0) %}{% for x in 'abc' %}{% set ns.n = ns.n + 1 %}{% endfor %}{{ ns.n }}", {}, {}),
     ("namespace-accumulate", "{% set ns = namespace(s='', last=none) %}{% for m in messages %}{% set ns.s = ns.s ~ m.role[0] %}{% set ns.last = loop.index0 %}{% endfor %}{{ ns.s }} {{ ns.last }}", {"messages": MSGS}, {}),

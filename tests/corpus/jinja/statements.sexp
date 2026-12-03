@@ -289,6 +289,54 @@
  :context (:dict)
  :expected "1[]")
 
+(:case "set-block-break"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls t)
+ :template "{% for i in [1, 2, 3] %}{% set x %}a{{ i }}{% if i == 2 %}{% break %}{% endif %}b{% endset %}[{{ x }}]{% endfor %}"
+ :context (:dict)
+ :expected "[a1b]")
+
+(:case "set-block-continue"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls t)
+ :template "{% for i in [1, 2, 3] %}{% set x %}a{{ i }}{% if i == 2 %}{% continue %}{% endif %}b{% endset %}[{{ x }}]{% endfor %}"
+ :context (:dict)
+ :expected "[a1b][a3b]")
+
+(:case "set-block-break-keeps-value"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls t)
+ :template "{% set ns = namespace(v='init') %}{% for i in [1, 2, 3] %}{% set ns.v %}a{{ i }}{% if i == 2 %}{% break %}{% endif %}b{% endset %}[{{ ns.v }}]{% endfor %}<{{ ns.v }}>"
+ :context (:dict)
+ :expected "[a1b]<a1b>")
+
+(:case "set-block-continue-output-kept"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls t)
+ :template "{% for i in [1, 2, 3] %}<{{ i }}{% set x %}a{% if i == 2 %}{% continue %}{% endif %}{% endset %}{{ x }}>{% endfor %}|"
+ :context (:dict)
+ :expected "<1a><2<3a>|")
+
+(:case "set-block-nested-break"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls t)
+ :template "{% for i in [1, 2, 3] %}{% set y %}o{{ i }}{% set x %}a{{ i }}{% if i == 2 %}{% break %}{% endif %}b{% endset %}({{ x }}){% endset %}[{{ y }}]{% endfor %}"
+ :context (:dict)
+ :expected "[o1(a1b)]")
+
+(:case "set-block-filter-continue"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls t)
+ :template "{% for i in [1, 2, 3] %}{% set x | upper %}a{{ i }}{% if i == 2 %}{% continue %}{% endif %}{% endset %}{{ x }}{% endfor %}"
+ :context (:dict)
+ :expected "A1A3")
+
+(:case "set-block-break-hf-chat"
+ :syntax :hf-chat
+ :template "{% for m in messages %}{% set x %}{{ m.role }}{% if loop.index == 2 %}{% break %}{% endif %};{% endset %}{{ x }}{% endfor %}"
+ :context (:dict ("messages" #((:dict ("role" "system") ("content" "Be brief.")) (:dict ("role" "user") ("content" "Hi")) (:dict ("role" "assistant") ("content" "Hello!")) (:dict ("role" "user") ("content" "Bye")))))
+ :expected "system;")
+
+(:case "set-block-continue-hf-chat"
+ :syntax :hf-chat
+ :template "{% set ns = namespace(s='') %}{% for m in messages %}{% set ns.s %}{{ ns.s }}{{ m.role[0] }}{% if m.role == 'user' %}{% continue %}{% endif %}{% endset %}{% endfor %}{{ ns.s }}"
+ :context (:dict ("messages" #((:dict ("role" "system") ("content" "Be brief.")) (:dict ("role" "user") ("content" "Hi")) (:dict ("role" "assistant") ("content" "Hello!")) (:dict ("role" "user") ("content" "Bye")))))
+ :expected "sa")
+
 (:case "namespace"
  :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% set ns = namespace(found=false) %}{% for x in [1, 2, 3] %}{% if x == 2 %}{% set ns.found = true %}{% endif %}{% endfor %}{{ ns.found }}"
