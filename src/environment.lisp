@@ -1,0 +1,48 @@
+(in-package #:template-backend-jinja)
+
+;;; Environments and chat templates (brief: "Jinja for chat templates").
+;;;
+;;; MAKE-JINJA-ENVIRONMENT &rest args → TEMPLATE-ENVIRONMENT with syntax
+;;;   :jinja, profile :untrusted, undefined :lenient, emitter :text; ARGS
+;;;   (MAKE-TEMPLATE-ENVIRONMENT's keys) override.
+;;; MAKE-HF-CHAT-ENVIRONMENT &rest args → the same with syntax :hf-chat.
+;;;   This is the :hf-chat preset: what transformers' apply_chat_template
+;;;   uses (syntax.lisp), untrusted.
+;;;
+;;; RENDER-CHAT-TEMPLATE template messages &key tools documents
+;;;                      add-generation-prompt extra env → string
+;;;   transformers' render_jinja_template for one conversation. TEMPLATE a
+;;;   source string, compiled with ENV (default: an :hf-chat preset
+;;;   environment), or a compiled TEMPLATE. The context is a dict
+;;;   with "messages" MESSAGES (a sequence of dicts), "tools" TOOLS and
+;;;   "documents" DOCUMENTS (default :null, Python None),
+;;;   "add_generation_prompt" ADD-GENERATION-PROMPT (T / NIL), then every
+;;;   entry of EXTRA (a hash table: bos_token, eos_token, enable_thinking …;
+;;;   an entry of EXTRA with one of the names above replaces it). The caller
+;;;   has already normalized the messages as transformers does (no None
+;;;   values, reasoning fields aliased). A raise_exception in the template:
+;;;   TEMPLATE-RENDER-ERROR whose message is the template's message.
+;;;
+;;; *STRFTIME-NOW*: NIL (strftime_now reads the local clock) or a list
+;;;   (YEAR MONTH DAY HOUR MINUTE SECOND), a naive local time, read instead.
+;;;   Tests fix it. strftime_now formats with Python's (C locale) strftime:
+;;;   %Y %m %d %H %M %S %I %p %y %j %a %A %b %B %e %% at least.
+
+(defvar *strftime-now* nil
+  "NIL or (YEAR MONTH DAY HOUR MINUTE SECOND): the time strftime_now formats.")
+
+(defun make-jinja-environment (&rest args &key &allow-other-keys)
+  "A template environment for Jinja (file header)."
+  (apply #'template-protocol:make-template-environment
+         (append args (list :syntax :jinja :profile :untrusted
+                            :undefined :lenient :emitter :text))))
+
+(defun make-hf-chat-environment (&rest args &key &allow-other-keys)
+  "The :hf-chat preset environment (file header)."
+  (apply #'make-jinja-environment (append args (list :syntax :hf-chat))))
+
+(defun render-chat-template (template messages &key (tools :null) (documents :null)
+                                                    add-generation-prompt extra env)
+  "Render a chat template over one conversation (file header)."
+  (declare (ignore template messages tools documents add-generation-prompt extra env))
+  (%stub "render-chat-template"))

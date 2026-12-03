@@ -1,0 +1,608 @@
+"""Generate the frozen conformance corpora of template-backend-jinja.
+
+Run once, by hand; the Lisp tests never run Python:
+
+    uv run --with 'jinja2==3.1.6' --with 'transformers==5.25.1' --with huggingface_hub \
+        python -I tools/gen_corpus.py jinja            # tests/corpus/jinja/*.sexp
+    uv run ... python -I tools/gen_corpus.py chat      # tests/corpus/chat/<model>/
+    uv run ... python -I tools/gen_corpus.py gated DIR # Llama / Gemma into DIR (never committed)
+
+Run from the checkout root. The `jinja` corpus renders each case with Jinja 3.1
+in the environment transformers uses for chat templates (an
+ImmutableSandboxedEnvironment with loopcontrols and transformers' tojson,
+raise_exception, strftime_now, dict and namespace), with the case's own
+trim_blocks / lstrip_blocks / keep_trailing_newline. Cases of syntax `hf-chat`
+render through transformers' own compile function, so they also get its
+`{% generation %}` tag. The `chat` corpus renders real chat templates through
+transformers' render_jinja_template, the function apply_chat_template calls.
+strftime_now reads a fixed clock: 2026-07-04 09:05:03.
+
+Output format (read by tests/support.lisp): Lisp forms, one per case. Values:
+dict (:dict (KEY VALUE)...), list #(...), True :true, False :false,
+None :null, str "...", int, float as a double (1.5d0).
+"""
+
+import datetime as _dt
+import json
+import os
+import platform
+import sys
+
+import jinja2
+import jinja2.ext
+import jinja2.sandbox
+
+FIXED_NOW = _dt.datetime(2026, 7, 4, 9, 5, 3)
+ROOT = os.getcwd()
+
+
+# ---------------------------------------------------------------- sexp output
+
+def sx_string(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def sx(v):
+    if v is None:
+        return ":null"
+    if v is True:
+        return ":true"
+    if v is False:
+        return ":false"
+    if isinstance(v, str):
+        return sx_string(v)
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float):
+        r = repr(v)
+        if "inf" in r or "nan" in r:
+            raise ValueError("no inf / nan in the corpus")
+        if "e" in r:
+            m, e = r.split("e")
+            if "." not in m:
+                m += ".0"
+            return m + "d" + str(int(e))
+        return r + "d0"
+    if isinstance(v, dict):
+        return "(:dict" + "".join(" (" + sx(k) + " " + sx(x) + ")" for k, x in v.items()) + ")"
+    if isinstance(v, (list, tuple)):
+        return "#(" + " ".join(sx(x) for x in v) + ")"
+    raise TypeError(f"cannot write {v!r}")
+
+
+def versions():
+    import transformers
+    return (f"jinja2 {jinja2.__version__}, transformers {transformers.__version__}, "
+            f"Python {platform.python_version()}")
+
+
+# ---------------------------------------------------------------- environments
+
+def chat_utils():
+    from transformers.utils import chat_template_utils as c
+
+    class FixedDatetime(_dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return FIXED_NOW
+
+    c.datetime = FixedDatetime
+    c._compile_jinja_template.cache_clear()
+    return c
+
+
+def hf_env():
+    """transformers' chat-template Environment (its filters and globals)."""
+    c = chat_utils()
+    return c._cached_compile_jinja_template("x").environment
+
+
+def jinja_env(trim, lstrip, keep):
+    hf = hf_env()
+    env = jinja2.sandbox.ImmutableSandboxedEnvironment(
+        trim_blocks=trim, lstrip_blocks=lstrip, keep_trailing_newline=keep,
+        extensions=[jinja2.ext.loopcontrols])
+    env.filters["tojson"] = hf.filters["tojson"]
+    for name in ("raise_exception", "strftime_now", "dict", "namespace"):
+        env.globals[name] = hf.globals[name]
+    return env
+
+
+# ---------------------------------------------------------------- jinja corpus
+#
+# (name, template, context, options). Options: trim, lstrip, keep (Jinja's
+# trim_blocks, lstrip_blocks, keep_trailing_newline; default False), or
+# syntax="hf-chat" (transformers' environment: trim and lstrip on).
+
+MSGS = [{"role": "system", "content": "Be brief."},
+        {"role": "user", "content": "Hi"},
+        {"role": "assistant", "content": "Hello!"},
+        {"role": "user", "content": "Bye"}]
+
+GROUPS = {}
+
+
+def group(name):
+    def add(cases):
+        GROUPS[name] = cases
+    return add
+
+
+group("whitespace")([
+    ("plain-text", "Hello, world!", {}, {}),
+    ("empty", "", {}, {}),
+    ("trailing-newline-dropped", "a\n", {}, {}),
+    ("trailing-newlines-one-dropped", "a\n\n", {}, {}),
+    ("trailing-newline-kept", "a\n", {}, {"keep": True}),
+    ("crlf-normalized", "a\r\nb\r\n{{ x }}\rc", {"x": 1}, {}),
+    ("value-adjacent-text", "<{{ x }}>", {"x": "v"}, {}),
+    ("strip-left-value", "a  \n  {{- x }}", {"x": "v"}, {}),
+    ("strip-right-value", "{{ x -}}  \n  b", {"x": "v"}, {}),
+    ("strip-both-block", "a \n{%- if true -%}\n b \n{%- endif -%}\n c", {}, {}),
+    ("strip-comment", "a  {#- note -#}  b", {}, {}),
+    ("comment-removed", "a{# note #}b", {}, {}),
+    ("comment-multiline", "a{# one\ntwo #}b\nc", {}, {}),
+    ("block-newlines-default", "{% if true %}\nyes\n{% endif %}\nend", {}, {}),
+    ("trim-blocks", "{% if true %}\nyes\n{% endif %}\nend", {}, {"trim": True}),
+    ("trim-blocks-not-values", "{{ x }}\nnext", {"x": 1}, {"trim": True}),
+    ("trim-blocks-comment", "{# c #}\nnext", {}, {"trim": True}),
+    ("lstrip-blocks", "  {% if true %}\n  yes\n  {% endif %}\nend", {}, {"lstrip": True}),
+    ("lstrip-blocks-tabs", "\t {% if true %}x{% endif %}", {}, {"lstrip": True}),
+    ("lstrip-not-after-text", "a  {% if true %}x{% endif %}", {}, {"lstrip": True}),
+    ("lstrip-comment", "  {# c #}x", {}, {"lstrip": True}),
+    ("trim-and-lstrip", "<ul>\n  {% for i in xs %}\n  <li>{{ i }}</li>\n  {% endfor %}\n</ul>",
+     {"xs": [1, 2]}, {"trim": True, "lstrip": True}),
+    ("plus-disables-lstrip", "  {%+ if true %}x{% endif %}", {}, {"lstrip": True}),
+    ("plus-disables-trim", "{% if true +%}\nx{% endif %}", {}, {"trim": True}),
+    ("minus-beats-trim", "{% if true -%}\n\n  x{% endif %}", {}, {"trim": True}),
+    ("hf-chat-style", "{%- for m in messages %}\n{{- m.role }}: {{ m.content }}\n{% endfor %}",
+     {"messages": MSGS}, {"trim": True, "lstrip": True}),
+    ("raw-block", "{% raw %}{{ not }} {% evaluated %}{% endraw %}", {}, {}),
+    ("raw-block-strip", "a {%- raw -%} {{ x }} {%- endraw -%} b", {}, {}),
+    ("unicode-text", "Привет, {{ who }} — 世界 ✓", {"who": "мир"}, {}),
+    ("braces-in-text", "{ not a tag } {x}", {}, {}),
+])
+
+group("expressions")([
+    ("literal-int", "{{ 42 }}", {}, {}),
+    ("literal-negative", "{{ -7 }}", {}, {}),
+    ("literal-float", "{{ 1.5 }} {{ 2.0 }} {{ 0.1 }} {{ 1e3 }}", {}, {}),
+    ("literal-bools", "{{ true }} {{ false }} {{ True }} {{ False }}", {}, {}),
+    ("literal-none", "{{ none }}|{{ None }}", {}, {}),
+    ("string-quotes", "{{ 'single' }} {{ \"double\" }} {{ 'it\\'s' }} {{ \"say \\\"hi\\\"\" }}", {}, {}),
+    ("string-escapes", "{{ 'a\\nb\\tc\\\\d' }}", {}, {}),
+    ("string-unicode-escape", "{{ '\\u00e9\\u4e16' }}", {}, {}),
+    ("var-string", "{{ s }}", {"s": "text"}, {}),
+    ("var-int-float", "{{ i }} {{ f }} {{ g }}", {"i": 3, "f": 2.5, "g": 1e20}, {}),
+    ("var-bool-null", "{{ t }} {{ f }} {{ n }}", {"t": True, "f": False, "n": None}, {}),
+    ("var-list-repr", "{{ xs }}", {"xs": [1, "a", None, True, 1.5]}, {}),
+    ("var-dict-repr", "{{ d }}", {"d": {"a": 1, "b": "it's", "c": [None]}}, {}),
+    ("undefined-prints-empty", "[{{ missing }}]", {}, {}),
+    ("attribute-lookup", "{{ m.role }}", {"m": {"role": "user"}}, {}),
+    ("item-lookup", "{{ m['role'] }}", {"m": {"role": "user"}}, {}),
+    ("nested-lookup", "{{ messages[1]['content'] }} {{ messages[0].role }}", {"messages": MSGS}, {}),
+    ("negative-index", "{{ xs[-1] }}", {"xs": [1, 2, 3]}, {}),
+    ("missing-key-undefined", "[{{ m.nope }}]", {"m": {}}, {}),
+    ("slice-tail", "{{ xs[1:] }}", {"xs": [1, 2, 3]}, {}),
+    ("slice-head", "{{ xs[:2] }}", {"xs": [1, 2, 3]}, {}),
+    ("slice-reverse", "{{ xs[::-1] }}", {"xs": [1, 2, 3]}, {}),
+    ("slice-step", "{{ xs[::2] }} {{ xs[1:-1] }}", {"xs": [1, 2, 3, 4, 5]}, {}),
+    ("slice-string", "{{ s[1:3] }} {{ s[::-1] }} {{ s[-3:] }}", {"s": "abcdef"}, {}),
+    ("slice-messages", "{% for m in messages[1:] %}{{ m.role }} {% endfor %}", {"messages": MSGS}, {}),
+    ("arith", "{{ 1 + 2 }} {{ 7 - 10 }} {{ 3 * 4 }} {{ 7 / 2 }} {{ 7 // 2 }} {{ 7 % 3 }} {{ 2 ** 10 }}", {}, {}),
+    ("arith-float", "{{ 0.1 + 0.2 }} {{ 1 / 3 }} {{ 6 / 3 }} {{ -7 // 2 }}", {}, {}),
+    ("precedence", "{{ 1 + 2 * 3 }} {{ (1 + 2) * 3 }} {{ -2 ** 2 }} {{ 2 ** 3 ** 2 }}", {}, {}),
+    ("string-plus", "{{ 'a' + 'b' }}", {}, {}),
+    ("list-plus", "{{ [1] + [2, 3] }}", {}, {}),
+    ("string-times", "{{ '-' * 5 }}", {}, {}),
+    ("tilde-concat", "{{ 'n=' ~ 1 ~ ' ' ~ none ~ ' ' ~ true ~ ' ' ~ 1.5 }}", {}, {}),
+    ("tilde-undefined", "[{{ 'a' ~ missing ~ 'b' }}]", {}, {}),
+    ("compare", "{{ 1 < 2 }} {{ 2 <= 1 }} {{ 'a' < 'b' }} {{ 1 == 1.0 }} {{ 'x' != 'y' }} {{ 3 >= 3 }} {{ 4 > 5 }}", {}, {}),
+    ("compare-chain", "{{ 1 < 2 < 3 }} {{ 3 > 2 > 2 }}", {}, {}),
+    ("equality-mixed", "{{ 1 == '1' }} {{ none == none }} {{ [1, 2] == [1, 2] }}", {}, {}),
+    ("in-operator", "{{ 'b' in 'abc' }} {{ 2 in [1, 2] }} {{ 'k' in d }} {{ 'z' not in d }}", {"d": {"k": 1}}, {}),
+    ("and-or-values", "{{ 0 or 'x' }} {{ 1 and 'y' }} {{ '' and 'z' }} {{ none or false }}", {}, {}),
+    ("not", "{{ not true }} {{ not '' }} {{ not xs }}", {"xs": []}, {}),
+    ("conditional-expr", "{{ 'yes' if x else 'no' }} {{ 'a' if not x }}", {"x": True}, {}),
+    ("conditional-no-else", "[{{ 'a' if x }}]", {"x": False}, {}),
+    ("list-literal", "{{ [1, 'two', [3]] }}", {}, {}),
+    ("tuple-literal", "{{ (1, 2) }} {{ (1,) }}", {}, {}),
+    ("dict-literal", "{{ {'a': 1, 'b': [true]} }}", {}, {}),
+    ("parenthesized", "{{ (('x')) }}", {}, {}),
+    ("truthiness", "{% for v in [0, 1, '', 'a', [], [0], none, true] %}{{ 'T' if v else 'F' }}{% endfor %}", {}, {}),
+])
+
+group("statements")([
+    ("if-true", "{% if x %}yes{% endif %}", {"x": 1}, {}),
+    ("if-false", "[{% if x %}yes{% endif %}]", {"x": 0}, {}),
+    ("if-else", "{% if x %}yes{% else %}no{% endif %}", {"x": ""}, {}),
+    ("if-elif", "{% for n in [1, 2, 3] %}{% if n == 1 %}one{% elif n == 2 %}two{% else %}many{% endif %} {% endfor %}", {}, {}),
+    ("if-elif-no-else", "{% for n in [1, 2, 3] %}{% if n == 1 %}a{% elif n == 2 %}b{% endif %}{% endfor %}", {}, {}),
+    ("if-nested", "{% if a %}{% if b %}ab{% else %}a{% endif %}{% endif %}", {"a": True, "b": False}, {}),
+    ("for-list", "{% for x in xs %}{{ x }},{% endfor %}", {"xs": [1, 2, 3]}, {}),
+    ("for-else", "{% for x in xs %}{{ x }}{% else %}empty{% endfor %}", {"xs": []}, {}),
+    ("for-else-undefined", "{% for x in nope %}{{ x }}{% else %}empty{% endfor %}", {}, {}),
+    ("for-string", "{% for c in 'abc' %}{{ c }}.{% endfor %}", {}, {}),
+    ("for-dict-keys", "{% for k in d %}{{ k }} {% endfor %}", {"d": {"b": 1, "a": 2}}, {}),
+    ("for-items-unpack", "{% for k, v in d.items() %}{{ k }}={{ v }};{% endfor %}", {"d": {"b": 1, "a": 2}}, {}),
+    ("for-unpack-paren", "{% for (a, b) in pairs %}{{ a }}{{ b }} {% endfor %}", {"pairs": [[1, 2], [3, 4]]}, {}),
+    ("loop-vars", "{% for x in 'abc' %}{{ loop.index }}{{ loop.index0 }}{{ loop.revindex }}{{ loop.revindex0 }}{{ loop.first }}{{ loop.last }}{{ loop.length }} {% endfor %}", {}, {}),
+    ("loop-prev-next", "{% for x in [1, 2, 3] %}[{{ loop.previtem }}|{{ loop.nextitem }}]{% endfor %}", {}, {}),
+    ("loop-nested", "{% for a in [1, 2] %}{% for b in 'xy' %}{{ loop.index }}{{ b }}{% endfor %}{{ loop.index }};{% endfor %}", {}, {}),
+    ("for-filter", "{% for x in range(10) if x is odd %}{{ x }}{% endfor %}", {}, {}),
+    ("for-filter-loop-index", "{% for x in xs if x %}{{ loop.index }}:{{ x }} {% endfor %}", {"xs": [0, "a", "", "b"]}, {}),
+    ("break", "{% for x in range(10) %}{% if x == 3 %}{% break %}{% endif %}{{ x }}{% endfor %}", {}, {}),
+    ("continue", "{% for x in range(5) %}{% if x is even %}{% continue %}{% endif %}{{ x }}{% endfor %}", {}, {}),
+    ("set-simple", "{% set x = 'v' %}{{ x }}", {}, {}),
+    ("set-shadows-context", "{{ x }}{% set x = 2 %}{{ x }}", {"x": 1}, {}),
+    ("set-expression", "{% set n = xs | length %}{{ n * 2 }}", {"xs": [1, 2]}, {}),
+    ("set-in-if-leaks", "{% if true %}{% set x = 'in' %}{% endif %}{{ x }}", {}, {}),
+    ("set-in-if-not-taken", "{% if false %}{% set x = 'in' %}{% endif %}[{{ x }}]", {"x": "ctx"}, {}),
+    ("set-in-if-else", "{% if c %}{% set x = 'a' %}{% else %}{% set x = 'b' %}{% endif %}{{ x }}", {"c": False}, {}),
+    ("set-in-elif", "{% if a %}{% set x = 1 %}{% elif b %}{% set x = 2 %}{% endif %}{{ x }}", {"a": False, "b": True}, {}),
+    ("set-in-nested-if", "{% if a %}{% if b %}{% set x = 'ab' %}{% endif %}{% endif %}{{ x }}", {"a": True, "b": True}, {}),
+    ("set-in-for-scoped", "{% set x = 'out' %}{% for i in [1] %}{% set x = 'in' %}{{ x }}{% endfor %}{{ x }}", {}, {}),
+    ("set-in-if-in-for", "{% for i in [1, 2] %}{% if i == 2 %}{% set y = i %}{% endif %}[{{ y }}]{% endfor %}", {}, {}),
+    ("set-system-message", "{% if messages[0].role == 'system' %}{% set sys = messages[0].content %}{% set rest = messages[1:] %}{% else %}{% set rest = messages %}{% endif %}{{ sys }}|{% for m in rest %}{{ m.role }} {% endfor %}", {"messages": MSGS}, {}),
+    ("set-block", "{% set x %}a{{ 1 + 1 }}b{% endset %}[{{ x }}]", {}, {}),
+    ("set-block-loop", "{% set x %}{% for i in range(3) %}{{ i }}{% endfor %}{% endset %}{{ x | length }}:{{ x }}", {}, {}),
+    ("set-block-filter", "{% set x | upper %}abc{% endset %}{{ x }}", {}, {}),
+    ("set-block-nested", "{% set a %}<{% set b %}in{% endset %}{{ b }}>{% endset %}{{ a }}", {}, {}),
+    ("namespace", "{% set ns = namespace(found=false) %}{% for x in [1, 2, 3] %}{% if x == 2 %}{% set ns.found = true %}{% endif %}{% endfor %}{{ ns.found }}", {}, {}),
+    ("namespace-counter", "{% set ns = namespace(n=0) %}{% for x in 'abc' %}{% set ns.n = ns.n + 1 %}{% endfor %}{{ ns.n }}", {}, {}),
+    ("namespace-accumulate", "{% set ns = namespace(s='', last=none) %}{% for m in messages %}{% set ns.s = ns.s ~ m.role[0] %}{% set ns.last = loop.index0 %}{% endfor %}{{ ns.s }} {{ ns.last }}", {"messages": MSGS}, {}),
+    ("namespace-new-attr", "{% set ns = namespace() %}{% set ns.x = 'late' %}{{ ns.x }}", {}, {}),
+    ("namespace-dict-arg", "{% set ns = namespace({'a': 1}, b=2) %}{{ ns.a }}{{ ns.b }}", {}, {}),
+    ("macro-simple", "{% macro hi(name) %}Hi {{ name }}!{% endmacro %}{{ hi('Bob') }}", {}, {}),
+    ("macro-defaults", "{% macro f(a, b='B', c=1 + 1) %}{{ a }}{{ b }}{{ c }}{% endmacro %}{{ f(1) }} {{ f(1, 2) }} {{ f(1, c=3) }}", {}, {}),
+    ("macro-kwargs", "{% macro f(a, b) %}{{ a }}-{{ b }}{% endmacro %}{{ f(b='y', a='x') }}", {}, {}),
+    ("macro-context", "{% macro f() %}{{ who }}{% endmacro %}{{ f() }}", {"who": "ctx"}, {}),
+    ("macro-in-expression", "{% macro f(x) %} {{ x }} {% endmacro %}[{{ f('a') | trim }}] {{ f('b') | length }}", {}, {}),
+    ("macro-in-set", "{% macro f(x) %}<{{ x }}>{% endmacro %}{% set y = f(1) ~ f(2) %}{{ y }}", {}, {}),
+    ("macro-method-on-result", "{% macro f() %}text/nothink{% endmacro %}{{ f().endswith('/nothink') }}", {}, {}),
+    ("macro-recursive", "{% macro count(n) %}{{ n }}{% if n > 0 %},{{ count(n - 1) }}{% endif %}{% endmacro %}{{ count(3) }}", {}, {}),
+    ("macro-calls-macro", "{% macro a() %}A{% endmacro %}{% macro b() %}[{{ a() }}]{% endmacro %}{{ b() }}", {}, {}),
+    ("call-block", "{% macro wrap(tag) %}<{{ tag }}>{{ caller() }}</{{ tag }}>{% endmacro %}{% call wrap('b') %}bold {{ x }}{% endcall %}", {"x": 1}, {}),
+    ("call-block-twice", "{% macro twice() %}{{ caller() }}{{ caller() }}{% endmacro %}{% call twice() %}ab{% endcall %}", {}, {}),
+    ("raise-in-if", "{% if x %}{{ raise_exception('x is set') }}{% endif %}ok", {"x": False}, {}),
+    ("raise", "{% if x %}{{ raise_exception('x is set: ' ~ x) }}{% endif %}ok", {"x": 5}, {}),
+    ("raise-in-expression", "{{ 'fine' if ok else raise_exception('not ok') }}", {"ok": False}, {}),
+    ("generation-tag", "{% for m in messages %}{% if m.role == 'assistant' %}{% generation %}{{ m.content }}{% endgeneration %}{% else %}{{ m.content }}{% endif %}|{% endfor %}", {"messages": MSGS}, {"syntax": "hf-chat"}),
+    ("hf-chat-trims", "{% for m in messages %}\n  {% if loop.first %}\n[{{ m.role }}]\n  {% endif %}\n{% endfor %}", {"messages": MSGS}, {"syntax": "hf-chat"}),
+])
+
+group("filters")([
+    ("abs", "{{ -3 | abs }} {{ 2.5 | abs }}", {}, {}),
+    ("capitalize", "{{ 'hELLO world' | capitalize }}", {}, {}),
+    ("default", "[{{ missing | default('d') }}] [{{ none | default('d') }}] [{{ '' | default('d', true) }}] [{{ x | d('z') }}]", {"x": 0}, {}),
+    ("dictsort", "{% for k, v in d | dictsort %}{{ k }}{{ v }}{% endfor %}", {"d": {"b": 2, "a": 1, "C": 3}}, {}),
+    ("first-last", "{{ xs | first }} {{ xs | last }} {{ 'abc' | first }}", {"xs": [1, 2, 3]}, {}),
+    ("float-int", "{{ '3.5' | float }} {{ 3.9 | int }} {{ '42' | int }} {{ 'x' | int }} {{ 'x' | float }} {{ 2 | float }}", {}, {}),
+    ("indent", "{{ 'a\nb\n\nc' | indent }}|{{ 'a\nb' | indent(2, true) }}|{{ 'a\nb' | indent(first=true, width='> ') }}", {}, {}),
+    ("items", "{% for k, v in d | items %}{{ k }}:{{ v }} {% endfor %}", {"d": {"x": 1, "y": 2}}, {}),
+    ("join", "{{ [1, 2, 3] | join }} {{ ['a', 'b'] | join(', ') }} {{ users | join(', ', attribute='name') }}", {"users": [{"name": "a"}, {"name": "b"}]}, {}),
+    ("length-count", "{{ [1, 2] | length }} {{ 'abc' | length }} {{ {'a': 1} | length }} {{ xs | count }}", {"xs": [1]}, {}),
+    ("list", "{{ 'abc' | list }} {{ (1, 2) | list }} {{ {'k': 1} | list }}", {}, {}),
+    ("lower-upper", "{{ 'MiXeD' | lower }} {{ 'MiXeD' | upper }}", {}, {}),
+    ("map-attribute", "{{ messages | map(attribute='role') | join(',') }}", {"messages": MSGS}, {}),
+    ("map-filter", "{{ ['a', 'b'] | map('upper') | list }}", {}, {}),
+    ("max-min", "{{ [3, 1, 2] | max }} {{ [3, 1, 2] | min }} {{ ['b', 'a'] | min }}", {}, {}),
+    ("select-reject", "{{ [1, 2, 3, 4] | select('odd') | list }} {{ [1, 2, 3, 4] | reject('odd') | list }} {{ [0, 1, '', 'a'] | select | list }}", {}, {}),
+    ("selectattr", "{{ messages | selectattr('role', 'equalto', 'user') | map(attribute='content') | join('/') }}", {"messages": MSGS}, {}),
+    ("selectattr-defined", "{{ ms | selectattr('tool_calls', 'defined') | list | length }}", {"ms": [{"role": "a", "tool_calls": []}, {"role": "b"}]}, {}),
+    ("rejectattr", "{{ messages | rejectattr('role', '==', 'system') | list | length }}", {"messages": MSGS}, {}),
+    ("replace", "{{ 'a-b-c' | replace('-', '+') }} {{ 'aaa' | replace('a', 'b', 2) }}", {}, {}),
+    ("reverse", "{{ [1, 2, 3] | reverse | list }} {{ 'abc' | reverse }}", {}, {}),
+    ("round", "{{ 2.5 | round }} {{ 3.14159 | round(2) }} {{ 2.1 | round(0, 'ceil') }} {{ 2.9 | round(method='floor') }}", {}, {}),
+    ("safe", "{{ '<b>' | safe }}", {}, {}),
+    ("sort", "{{ [3, 1, 2] | sort }} {{ ['b', 'A', 'c'] | sort }} {{ [3, 1, 2] | sort(reverse=true) }} {{ users | sort(attribute='age') | map(attribute='name') | join }}", {"users": [{"name": "x", "age": 3}, {"name": "y", "age": 1}]}, {}),
+    ("string", "{{ 1 | string }} {{ none | string }} {{ [1, 'a'] | string }} {{ {'k': none} | string }} {{ true | string }}", {}, {}),
+    ("string-of-dict-context", "{{ tool | string }}", {"tool": {"name": "f", "parameters": {"type": "object", "required": ["a"]}, "strict": False, "x": 1.0}}, {}),
+    ("sum", "{{ [1, 2, 3] | sum }} {{ [1.5, 1] | sum }} {{ users | sum(attribute='n') }} {{ [1] | sum(start=10) }}", {"users": [{"n": 1}, {"n": 2}]}, {}),
+    ("title", "{{ 'hello wORLD-x' | title }}", {}, {}),
+    ("tojson-scalars", "{{ 1 | tojson }} {{ 1.5 | tojson }} {{ 'a\"b' | tojson }} {{ none | tojson }} {{ true | tojson }} {{ false | tojson }}", {}, {}),
+    ("tojson-containers", "{{ [1, 'a', none] | tojson }} {{ {'b': 1, 'a': [true]} | tojson }}", {}, {}),
+    ("tojson-context-order", "{{ tools | tojson }}", {"tools": [{"type": "function", "function": {"name": "get_weather", "description": "Get the weather", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]}, {}),
+    ("tojson-unicode", "{{ s | tojson }} {{ s | tojson(ensure_ascii=true) }}", {"s": "é世 <&> '\n\t\u0001"}, {}),
+    ("tojson-indent", "{{ d | tojson(indent=2) }}|{{ d | tojson(indent=4) }}|{{ [] | tojson(indent=2) }}|{{ {} | tojson(indent=2) }}", {"d": {"a": [1, {"b": None}], "c": {}}}, {}),
+    ("tojson-separators-sort", "{{ d | tojson(separators=(',', ':')) }} {{ d | tojson(sort_keys=true) }}", {"d": {"b": 1, "a": [1, 2]}}, {}),
+    ("trim", "[{{ '  a b \n' | trim }}] [{{ 'xxaxx' | trim('x') }}]", {}, {}),
+    ("unique", "{{ [1, 2, 1, 3, 2] | unique | list }} {{ ['a', 'A', 'b'] | unique | list }}", {}, {}),
+    ("wordcount", "{{ 'one two  three' | wordcount }}", {}, {}),
+    ("chained", "{{ '  Hello  ' | trim | lower | replace('l', 'L') | length }}", {}, {}),
+    ("filter-precedence", "{{ 1 + [1, 2] | length }} {{ -3 | abs }} {{ not '' | length }}", {}, {}),
+])
+
+group("tests")([
+    ("defined", "{{ x is defined }} {{ y is defined }} {{ y is undefined }} {{ m.k is defined }} {{ m.z is not defined }}", {"x": None, "m": {"k": 1}}, {}),
+    ("none", "{{ x is none }} {{ y is none }} {{ z is not none }}", {"x": None, "y": 0, "z": ""}, {}),
+    ("string", "{{ 'a' is string }} {{ 1 is string }} {{ x is string }} {{ xs is not string }}", {"x": "s", "xs": ["s"]}, {}),
+    ("number-integer-float", "{{ 1 is number }} {{ 1.5 is number }} {{ 1 is integer }} {{ 1.5 is integer }} {{ 1.5 is float }} {{ true is number }} {{ 'a' is number }}", {}, {}),
+    ("boolean-true-false", "{{ true is boolean }} {{ 1 is boolean }} {{ true is true }} {{ 1 is true }} {{ false is false }} {{ none is false }}", {}, {}),
+    ("mapping-sequence-iterable", "{{ d is mapping }} {{ xs is mapping }} {{ xs is sequence }} {{ 'a' is sequence }} {{ d is sequence }} {{ xs is iterable }} {{ 1 is iterable }} {{ 'a' is iterable }}", {"d": {"a": 1}, "xs": [1]}, {}),
+    ("odd-even-divisible", "{{ 3 is odd }} {{ 3 is even }} {{ 9 is divisibleby 3 }} {{ 9 is divisibleby(2) }}", {}, {}),
+    ("comparison-tests", "{{ 1 is eq 1 }} {{ 1 is equalto 2 }} {{ 1 is ne 2 }} {{ 1 is lt 2 }} {{ 1 is le 1 }} {{ 2 is gt 1 }} {{ 2 is ge 3 }}", {}, {}),
+    ("in-test", "{{ 2 is in [1, 2] }} {{ 'x' is in 'abc' }}", {}, {}),
+    ("lower-upper-tests", "{{ 'abc' is lower }} {{ 'Abc' is lower }} {{ 'ABC' is upper }}", {}, {}),
+    ("sameas", "{{ none is sameas none }} {{ true is sameas true }} {{ 1 is sameas true }}", {}, {}),
+    ("test-in-condition", "{% for m in messages %}{% if m.content is string and m.role is not none %}{{ loop.index }}{% endif %}{% endfor %}", {"messages": MSGS}, {}),
+])
+
+group("methods")([
+    ("strip", "[{{ '  a  '.strip() }}] [{{ 'xxaxx'.strip('x') }}] [{{ '  a  '.lstrip() }}] [{{ '  a  '.rstrip() }}] [{{ '\n\ta\n'.strip() }}]", {}, {}),
+    ("lstrip-rstrip-chars", "[{{ 'abcba'.lstrip('ab') }}] [{{ 'abcba'.rstrip('ab') }}]", {}, {}),
+    ("startswith-endswith", "{{ 'hello'.startswith('he') }} {{ 'hello'.endswith('lo') }} {{ 'hello'.startswith(('x', 'h')) }} {{ 'hello'.endswith('x') }}", {}, {}),
+    ("split", "{{ 'a,b,,c'.split(',') }} {{ ' a  b '.split() }} {{ 'a,b,c'.split(',', 1) }} {{ 'abc'.split('x') }}", {}, {}),
+    ("rsplit", "{{ 'a,b,c'.rsplit(',', 1) }} {{ 'a b'.rsplit() }}", {}, {}),
+    ("split-index", "{{ 'x</think>y'.split('</think>')[-1] }} {{ 'x</think>y'.split('</think>')[0] }}", {}, {}),
+    ("case-methods", "{{ 'aB'.lower() }} {{ 'aB'.upper() }} {{ 'hello world'.title() }} {{ 'hELLO'.capitalize() }}", {}, {}),
+    ("replace", "{{ 'aaa'.replace('a', 'b') }} {{ 'aaa'.replace('a', 'b', 1) }}", {}, {}),
+    ("find-count", "{{ 'hello'.find('l') }} {{ 'hello'.find('z') }} {{ 'hello'.count('l') }}", {}, {}),
+    ("join-method", "{{ ', '.join(['a', 'b']) }}", {}, {}),
+    ("splitlines", "{{ 'a\nb\r\nc'.splitlines() }}", {}, {}),
+    ("chained-methods", "{{ content.split('</think>')[-1].lstrip('\\n') }}", {"content": "<think>r</think>\n\nanswer"}, {}),
+    ("dict-items-keys-values", "{{ d.items() | list }} {{ d.keys() | list }} {{ d.values() | list }}", {"d": {"b": 1, "a": 2}}, {}),
+    ("dict-get", "{{ d.get('a') }} {{ d.get('z') }} {{ d.get('z', 'dflt') }}", {"d": {"a": 1}}, {}),
+    ("method-on-context-string", "{{ m.content.strip() | upper }}", {"m": {"content": "  hi  "}}, {}),
+])
+
+group("globals")([
+    ("range", "{{ range(3) | list }} {{ range(1, 4) | list }} {{ range(10, 0, -3) | list }}", {}, {}),
+    ("range-loop", "{% for i in range(2) %}{{ i }}{% endfor %}", {}, {}),
+    ("dict-global", "{{ dict(a=1, b='x') }} {{ dict(a=1).a }}", {}, {}),
+    ("strftime-now", "{{ strftime_now('%Y-%m-%d') }} {{ strftime_now('%d %B %Y') }} {{ strftime_now('%B %d, %Y') }}", {}, {}),
+    ("strftime-now-more", "{{ strftime_now('%H:%M:%S %a %A %b %y %j %p %I') }}", {}, {}),
+    ("raise-exception", "{{ raise_exception('Only user and assistant roles are supported!') }}", {}, {}),
+    ("raise-exception-concat", "{% for m in messages %}{% if m.role not in ['user', 'assistant'] %}{{ raise_exception('Unexpected role: ' + m.role) }}{% endif %}{% endfor %}", {"messages": MSGS}, {}),
+])
+
+group("syntax-errors")([
+    ("unknown-tag", "line1\n{% frobnicate %}", {}, {}),
+    ("stray-endif", "a\nb\n{% endif %}", {}, {}),
+    ("stray-endfor", "{% if x %}\n{% endfor %}", {}, {}),
+    ("bad-expression", "ok\n{{ 1 + }}", {}, {}),
+    ("unclosed-paren", "\n\n{{ (1 + 2 }}", {}, {}),
+    ("stray-else", "x\n{% else %}", {}, {}),
+    ("bad-token", "{{ a $ b }}", {}, {}),
+])
+
+
+def options_sexp(o):
+    if o.get("syntax") == "hf-chat":
+        return ":hf-chat"
+    return "(:trim-blocks {} :lstrip-blocks {} :keep-trailing-newline {})".format(
+        "t" if o.get("trim") else "nil", "t" if o.get("lstrip") else "nil",
+        "t" if o.get("keep") else "nil")
+
+
+def render_case(template, context, o):
+    """(kind, value): ('expected', str), ('error', message) or ('syntax-error', line)."""
+    try:
+        if o.get("syntax") == "hf-chat":
+            t = chat_utils()._cached_compile_jinja_template(template)
+        else:
+            t = jinja_env(o.get("trim", False), o.get("lstrip", False), o.get("keep", False)).from_string(template)
+    except jinja2.TemplateSyntaxError as e:
+        return "syntax-error", e.lineno
+    try:
+        return "expected", t.render(**context)
+    except jinja2.TemplateError as e:
+        if type(e) is not jinja2.TemplateError:
+            raise
+        return "error", e.message
+
+
+def gen_jinja():
+    out_dir = os.path.join(ROOT, "tests", "corpus", "jinja")
+    os.makedirs(out_dir, exist_ok=True)
+    total = 0
+    for gname, cases in GROUPS.items():
+        names = set()
+        lines = [f";;; Jinja conformance corpus, group {gname}. Generated by tools/gen_corpus.py",
+                 f";;; ({versions()}). Do not edit: regenerate.", ""]
+        for name, template, context, o in cases:
+            assert name not in names, name
+            names.add(name)
+            try:
+                kind, value = render_case(template, context, o)
+            except Exception as e:
+                sys.exit(f"case {gname}/{name}: {type(e).__name__}: {e}")
+            if gname == "syntax-errors":
+                assert kind == "syntax-error", (name, kind, value)
+            else:
+                assert kind != "syntax-error", (name, value)
+            lines.append(f"(:case {sx_string(name)}\n :syntax {options_sexp(o)}\n"
+                         f" :template {sx_string(template)}\n :context {sx(context)}\n"
+                         f" :{kind} {sx(value)})\n")
+            total += 1
+        with open(os.path.join(out_dir, gname + ".sexp"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines))
+    print(f"jinja corpus: {total} cases in {len(GROUPS)} groups")
+
+
+# ---------------------------------------------------------------- chat corpus
+
+# Templates whose licence allows redistribution. Revisions are pinned.
+CHAT_MODELS = [
+    # (directory, repo, revision, licence, features)
+    ("qwen2.5-7b-instruct", "Qwen/Qwen2.5-7B-Instruct", "a09a35458c702b33eeacc393d103063234e8bc28", "apache-2.0", {"tools"}),
+    ("qwen3-8b", "Qwen/Qwen3-8B", "b968826d9c46dd6066d109eabc6255188de91218", "apache-2.0", {"tools", "thinking"}),
+    ("mistral-7b-instruct-v0.3", "mistralai/Mistral-7B-Instruct-v0.3", "c170c708c41dac9275d15a8fff4eca08d52bab71", "apache-2.0", {"tools", "no-system-alone"}),
+    ("mistral-small-3.1-24b-instruct-2503", "mistralai/Mistral-Small-3.1-24B-Instruct-2503", "6422280d08bb8453a133c022ef110d6fdef41559", "apache-2.0", {"tools"}),
+    ("phi-3.5-mini-instruct", "microsoft/Phi-3.5-mini-instruct", "2fe192450127e6a83f7441aef6e3ca586c338b77", "mit", set()),
+    ("phi-4-mini-instruct", "microsoft/Phi-4-mini-instruct", "cfbefacb99257ffa30c83adab238a50856ac3083", "mit", {"tools"}),
+    ("smollm2-1.7b-instruct", "HuggingFaceTB/SmolLM2-1.7B-Instruct", "31b70e2e869a7173562077fd711b654946d38674", "apache-2.0", set()),
+    ("smollm3-3b", "HuggingFaceTB/SmolLM3-3B", "a07cc9a04f16550a088caea529712d1d335b0ac1", "apache-2.0", {"tools", "thinking"}),
+    ("granite-3.3-8b-instruct", "ibm-granite/granite-3.3-8b-instruct", "51dd4bc2ade4059a6bd87649d68aa11e4fb2529b", "apache-2.0", {"tools", "documents"}),
+    ("granite-4.0-h-tiny", "ibm-granite/granite-4.0-h-tiny", "791e0d3d28c86e106c9b6e0b4cecdee0375b6124", "apache-2.0", {"tools", "documents"}),
+    ("olmo-2-1124-7b-instruct", "allenai/OLMo-2-1124-7B-Instruct", "470b1fba1ae01581f270116362ee4aa1b97f4c84", "apache-2.0", set()),
+    ("olmo-3-7b-instruct", "allenai/Olmo-3-7B-Instruct", "6e5971d9eba42665f5bd5a0fcf047f299ce1dccc", "apache-2.0", {"tools"}),
+    ("deepseek-r1", "deepseek-ai/DeepSeek-R1", "56d4cbbb4d29f4355bab4b9a39ccb717a14ad5ad", "mit", {"tools", "thinking"}),
+    ("gpt-oss-20b", "openai/gpt-oss-20b", "6cee5e81ee83917806bbde320786a8fb61efebee", "apache-2.0", {"tools", "thinking"}),
+    ("glm-4.5", "zai-org/GLM-4.5", "cbb2c7cfb52fa128a9660cb1a7a78e017899e115", "mit", {"tools", "thinking"}),
+]
+
+# Gated or restrictively licensed: rendered only into a local directory.
+GATED_MODELS = [
+    ("llama-3.1-8b-instruct", "meta-llama/Llama-3.1-8B-Instruct", "0e9e39f249a16976918f6564b8830bc894c89659", "llama3.1", {"tools"}),
+    ("llama-3.2-1b-instruct", "meta-llama/Llama-3.2-1B-Instruct", "9213176726f574b556790deb65791e0c5aa438b6", "llama3.2", {"tools"}),
+    ("gemma-2-2b-it", "google/gemma-2-2b-it", "299a8560bedf22ed1c72a8a11e7dce4a7f9f51f8", "gemma", {"no-system"}),
+    ("gemma-3-4b-it", "google/gemma-3-4b-it", "093f9f388b31de276ce2de164bdc2081324b9767", "gemma", set()),
+]
+
+TOOLS = [{"type": "function", "function": {
+    "name": "get_weather",
+    "description": "Get the current weather in a city.",
+    "parameters": {"type": "object",
+                   "properties": {"city": {"type": "string", "description": "The city name"},
+                                  "unit": {"type": "string", "enum": ["celsius", "fahrenheit"]}},
+                   "required": ["city"]}}}]
+
+TOOL_CALL = {"id": "call12345", "type": "function",
+             "function": {"name": "get_weather", "arguments": {"city": "Paris", "unit": "celsius"}}}
+
+DOCUMENTS = [{"doc_id": 1, "title": "Weather", "text": "Paris is sunny in July."}]
+
+CONVERSATIONS = [
+    # (name, messages, kwargs, required features)
+    ("user", [{"role": "user", "content": "Hello!"}], {}, set()),
+    ("system-user", [{"role": "system", "content": "You are a helpful assistant."},
+                     {"role": "user", "content": "What is 2+2?"}], {}, set()),
+    ("multi-turn", [{"role": "system", "content": "You are terse."},
+                    {"role": "user", "content": "Hi"},
+                    {"role": "assistant", "content": "Hello."},
+                    {"role": "user", "content": "Name a colour."},
+                    {"role": "assistant", "content": "Blue."},
+                    {"role": "user", "content": "Another?"}], {}, set()),
+    ("unicode", [{"role": "user", "content": "Привет, 世界! \"Quotes\" and 'apostrophes' — ok?\n  Indented line\ttab"}],
+     {}, set()),
+    ("whitespace-content", [{"role": "user", "content": "  padded  \n\n"},
+                            {"role": "assistant", "content": "\n answer \n"},
+                            {"role": "user", "content": "x"}], {}, set()),
+    ("tools", [{"role": "system", "content": "You can call tools."},
+               {"role": "user", "content": "Weather in Paris?"}], {"tools": TOOLS}, {"tools"}),
+    ("tool-call-round", [{"role": "user", "content": "Weather in Paris?"},
+                         {"role": "assistant", "content": "", "tool_calls": [TOOL_CALL]},
+                         {"role": "tool", "tool_call_id": "call12345", "name": "get_weather",
+                          "content": "{\"temperature\": 22, \"unit\": \"celsius\"}"},
+                         {"role": "assistant", "content": "It is 22 °C in Paris."},
+                         {"role": "user", "content": "Thanks!"}], {"tools": TOOLS}, {"tools"}),
+    ("thinking", [{"role": "user", "content": "What is 2+2?"},
+                  {"role": "assistant", "content": "4", "reasoning_content": "Two plus two is four."},
+                  {"role": "user", "content": "And 3+3?"}], {}, {"thinking"}),
+    ("thinking-off", [{"role": "user", "content": "Quick: 1+1?"}], {"enable_thinking": False}, {"thinking"}),
+    ("documents", [{"role": "user", "content": "Is Paris sunny?"}], {"documents": DOCUMENTS}, {"documents"}),
+    ("bad-roles", [{"role": "user", "content": "a"}, {"role": "user", "content": "b"}], {}, set()),
+]
+
+
+def special_tokens(config):
+    out = {}
+    for key in ("bos_token", "eos_token", "unk_token", "pad_token"):
+        v = config.get(key)
+        if isinstance(v, dict):
+            v = v.get("content")
+        if isinstance(v, str):
+            out[key] = v
+    return out
+
+
+def fetch_model(repo, revision):
+    from huggingface_hub import hf_hub_download, list_repo_files
+    files = list_repo_files(repo, revision=revision)
+    config = json.load(open(hf_hub_download(repo, "tokenizer_config.json", revision=revision), encoding="utf-8"))
+    if "chat_template.jinja" in files:
+        source = "chat_template.jinja"
+        template = open(hf_hub_download(repo, source, revision=revision), encoding="utf-8", newline="").read()
+    elif "chat_template.json" in files:
+        source = "chat_template.json"
+        template = json.load(open(hf_hub_download(repo, source, revision=revision), encoding="utf-8"))["chat_template"]
+    else:
+        source = "tokenizer_config.json"
+        template = config["chat_template"]
+        if not isinstance(template, str):
+            template = {t["name"]: t["template"] for t in template}["default"]
+    licence_file = next((f for f in ("LICENSE", "LICENSE.txt", "LICENSE.md") if f in files), None)
+    licence_text = None
+    if licence_file:
+        licence_text = open(hf_hub_download(repo, licence_file, revision=revision), encoding="utf-8").read()
+    return template, source, special_tokens(config), licence_text
+
+
+def render_chat(c, template, messages, kwargs, agp, tokens):
+    from transformers.tokenization_utils_base import _normalize_chat_messages
+    chat = _normalize_chat_messages(messages)
+    extra = dict(tokens)
+    extra.update({k: v for k, v in kwargs.items() if k not in ("tools", "documents")})
+    seen = c._alias_reasoning_fields(c._plain_template_data(chat))
+    try:
+        rendered, _ = c.render_jinja_template(
+            conversations=[chat], tools=kwargs.get("tools"), documents=kwargs.get("documents"),
+            chat_template=template, add_generation_prompt=agp, **extra)
+        result = ("expected", rendered[0])
+    except jinja2.TemplateError as e:
+        if type(e) is not jinja2.TemplateError:
+            raise
+        result = ("error", e.message)
+    return seen, extra, result
+
+
+def gen_chat(models, out_root, committed):
+    c = chat_utils()
+    total = 0
+    for directory, repo, revision, licence, features in models:
+        template, source, tokens, licence_text = fetch_model(repo, revision)
+        d = os.path.join(out_root, directory)
+        os.makedirs(d, exist_ok=True)
+        if licence_text is not None:
+            with open(os.path.join(d, "LICENSE"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(licence_text)
+        with open(os.path.join(d, "template.jinja"), "w", encoding="utf-8", newline="") as f:
+            f.write(template)
+        lines = [f";;; Chat-template corpus for {repo}. Generated by tools/gen_corpus.py",
+                 f";;; ({versions()}) through transformers' render_jinja_template. Do not edit.", "",
+                 f"(:model :repo {sx_string(repo)}\n :revision {sx_string(revision)}\n"
+                 f" :file {sx_string(source)}\n :license {sx_string(licence)}\n"
+                 f" :committed {'t' if committed else 'nil'})", ""]
+        n = 0
+        for name, messages, kwargs, needs in CONVERSATIONS:
+            if not needs <= features:
+                continue
+            for agp in (False, True):
+                if name == "bad-roles" and agp:
+                    continue
+                try:
+                    seen, extra, (kind, value) = render_chat(c, template, messages, kwargs, agp, tokens)
+                except Exception as e:  # not a raise_exception: the template cannot take this chat
+                    print(f"  skip {directory}/{name} agp={agp}: {type(e).__name__}: {str(e)[:80]}")
+                    continue
+                if name == "bad-roles" and kind != "error":
+                    continue
+                lines.append(
+                    f"(:case {sx_string(name + ('/gen' if agp else ''))}\n"
+                    f" :messages {sx(seen)}\n :tools {sx(kwargs.get('tools'))}\n"
+                    f" :documents {sx(kwargs.get('documents'))}\n"
+                    f" :add-generation-prompt {sx(agp)}\n :extra {sx(extra)}\n"
+                    f" :{kind} {sx(value)})\n")
+                n += 1
+        with open(os.path.join(d, "cases.sexp"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines))
+        print(f"{directory}: {n} cases ({source}, {licence})")
+        total += n
+    print(f"chat corpus: {total} cases in {len(models)} templates")
+
+
+def main():
+    what = sys.argv[1] if len(sys.argv) > 1 else "jinja"
+    if what == "jinja":
+        gen_jinja()
+    elif what == "chat":
+        gen_chat(CHAT_MODELS, os.path.join(ROOT, "tests", "corpus", "chat"), True)
+    elif what == "gated":
+        gen_chat(GATED_MODELS, sys.argv[2], False)
+    else:
+        sys.exit(f"unknown corpus {what!r}: jinja, chat or gated DIR")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,22 @@
+name: Publish checkout
+
+# One package per system, tagged with its .asd :version. Bump the .asd to release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      packager_version:
+        description: "Packager image version"
+        required: false
+        default: "latest"
+        type: string
+
+jobs:
+  publish:
+    uses: egao1980/cl-repository/.github/workflows/publish-source.yml@main
+    with:
+      system: template-backend-jinja
+      packager-version: ${{ inputs.packager_version }}
+    permissions:
+      contents: read
+      packages: write
