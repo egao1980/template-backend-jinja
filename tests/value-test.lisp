@@ -64,3 +64,25 @@
                "B<user>hi<assistant>|True|True|1"))
     (ok (signals (j:render-chat-template "{{ raise_exception('nope') }}" messages)
                  'tp:template-render-error))))
+
+(deftest startswith-endswith-tuples
+  ;; Expected outputs from jinja2 3.1.6 (Python 3.13): a tuple argument is a
+  ;; jinja-tuple, read through TEMPLATE-ITEMS (issue #2).
+  (let ((rows
+          `(("{{ 'hello'.startswith(('x', 'h')) }} {{ 'hello'.startswith(('x', 'y')) }} {{ 'hello'.endswith(('x', 'lo')) }} {{ 'hello'.endswith(('he',)) }} {{ 'hello'.startswith(()) }} {% set t = ('a', 'he') %}{{ 'hello'.startswith(t) }} {{ 'hello'.endswith(t) }}"
+             nil (:expected "True False True False False True False"))
+            ("{{ s.startswith(p) }} {{ s.endswith(p) }}"
+             ,(ctx "s" "a.json" "p" (j::%make-jinja-tuple (vector ".json" ".txt")))
+             (:expected "False True"))
+            ("{{ 'hello'.startswith(('h', 1)) }}" nil (:expected "True"))
+            ("{{ 'hello'.startswith((1, 'h')) }}" nil
+             (:error "tuple for startswith must only contain str, not int"))
+            ("{{ 'hello'.endswith(1) }}" nil
+             (:error "endswith first arg must be str or a tuple of str, not int")))))
+    (dolist (mode +modes+)
+      (dolist (syntax '(:jinja :hf-chat))
+        (testing (format nil "~(~A ~A~)" mode syntax)
+          (loop for (source context expected) in rows
+                do (ok (equal (outcome (lambda () (render-in mode source context :syntax syntax)))
+                              expected)
+                       source)))))))

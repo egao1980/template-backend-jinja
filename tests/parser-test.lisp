@@ -156,7 +156,8 @@
      ("m.k is defined and m.k" ,(s `(:and (:test "defined" (:get ,(v "m") "k")) (:get ,(v "m") "k"))))
      ("s.strip()" ,(s `(:method ,(v "s") "strip")))
      ("s.split(',', 1)" ,(s `(:method ,(v "s") "split" "," 1)))
-     ("s.startswith(('a', 'b'))" ,(s `(:method ,(v "s") "startswith" (:list "a" "b"))))
+     ("s.startswith(('a', 'b'))" ,(s `(:method ,(v "s") "startswith" (:global "tuple" "a" "b"))))
+     ("s.endswith(('a',))" ,(s `(:method ,(v "s") "endswith" (:global "tuple" "a"))))
      ("x.y(1)[0]" ,(s `(:get (:method ,(v "x") "y" 1) 0)))
      ("c.split('</think>')[-1].lstrip('\\n')"
       ,(s `(:method (:get (:method ,(v "c") "split" "</think>") -1) "lstrip" ,(string #\Newline))))

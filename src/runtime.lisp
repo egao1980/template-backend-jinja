@@ -600,20 +600,25 @@ empty one an empty hash table), sequences as vectors."
 ;;; ---- Methods (str and dict) ----
 
 (defun %startswith-p (s prefix endp)
-  (let ((candidates (if (stringp prefix)
-                        (list prefix)
-                        (mapcar (lambda (p) (%check-string p "startswith first arg"))
-                                (if (%sequence-p prefix)
-                                    (coerce (%seq prefix) 'list)
-                                    (%python-error "startswith first arg must be str or a tuple of str"))))))
-    (and (some (lambda (p)
-                 (let ((lp (length p)) (ls (length s)))
-                   (and (<= lp ls)
-                        (if endp
-                            (string= p s :start2 (- ls lp))
-                            (string= p s :end2 lp)))))
-               candidates)
-         t)))
+  "str.startswith / str.endswith (ENDP): PREFIX a str, or a tuple of str read
+through TEMPLATE-ITEMS (a jinja-tuple; any other sequence is taken as well).
+Items are checked in order, as CPython does: the first match wins before a
+later non-str item is seen."
+  (let ((name (if endp "endswith" "startswith")))
+    (flet ((match-p (p)
+             (unless (stringp p)
+               (%python-error "tuple for ~A must only contain str, not ~A"
+                              name (%py-type-name p)))
+             (let ((lp (length p)) (ls (length s)))
+               (and (<= lp ls)
+                    (if endp
+                        (string= p s :start2 (- ls lp))
+                        (string= p s :end2 lp))))))
+      (cond ((stringp prefix) (and (match-p prefix) t))
+            ((%sequence-p prefix)
+             (and (some #'match-p (template-protocol:template-items prefix)) t))
+            (t (%python-error "~A first arg must be str or a tuple of str, not ~A"
+                              name (%py-type-name prefix)))))))
 
 (defpy %m-strip "strip" (s (chars :null)) (%py-strip s chars))
 (defpy %m-lstrip "lstrip" (s (chars :null)) (%py-strip s chars :right nil))

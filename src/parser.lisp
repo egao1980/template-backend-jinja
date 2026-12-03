@@ -75,8 +75,8 @@
 ;;;   [a, b]         (:list A B)
 ;;;   (a, b) a, b    (:global "tuple" A B) (a tuple, a safe global of both
 ;;;                  runtimes); (a,) → (:global "tuple" A); () →
-;;;                  (:global "tuple"); (a) → A. As a method's argument
-;;;                  a tuple stays (:list A B): x.startswith(('a', 'b'))
+;;;                  (:global "tuple"); (a) → A. The same everywhere, a
+;;;                  method's argument too: x.startswith(('a', 'b'))
 ;;;   {k: v}         (:dict (K V) ...)
 ;;;   m(args)        m a macro of the template: (:call-expr "m" (ARGS')),
 ;;;                  evaluated where it stands (and / or / if-else
@@ -702,15 +702,7 @@ names (in parentheses or not) → a string or a list of strings."
   "A call's lowering (header, EXPRESSIONS): method, macro, caller, loop,
 namespace / dict, or global."
   (cond ((and (consp callee) (eq (car callee) :get) (stringp (third callee)))
-         ;; A tuple argument of a method is a list (str.startswith(('a', 'b'))):
-         ;; the registered methods take any sequence (header, EXPRESSIONS).
-         `(:method ,(second callee) ,(third callee)
-                   ,@(mapcar (lambda (a)
-                               (if (and (consp a) (eq (car a) :global)
-                                        (equal (second a) "tuple"))
-                                   `(:list ,@(cddr a))
-                                   a))
-                             args)))
+         `(:method ,(second callee) ,(third callee) ,@args))
         ((not (and (consp callee) (eq (car callee) :var)))
          (%fail tok "only names and methods can be called here"))
         (t
