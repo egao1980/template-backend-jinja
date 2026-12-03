@@ -390,6 +390,11 @@ group("methods")([
     ("strip", "[{{ '  a  '.strip() }}] [{{ 'xxaxx'.strip('x') }}] [{{ '  a  '.lstrip() }}] [{{ '  a  '.rstrip() }}] [{{ '\n\ta\n'.strip() }}]", {}, {}),
     ("lstrip-rstrip-chars", "[{{ 'abcba'.lstrip('ab') }}] [{{ 'abcba'.rstrip('ab') }}]", {}, {}),
     ("startswith-endswith", "{{ 'hello'.startswith('he') }} {{ 'hello'.endswith('lo') }} {{ 'hello'.startswith(('x', 'h')) }} {{ 'hello'.endswith('x') }}", {}, {}),
+    ("startswith-list-errors", "{{ 'abc'.startswith(['a']) }}", {}, {}),
+    ("endswith-list-errors", "{{ 'abc'.endswith(['c']) }}", {}, {}),
+    ("startswith-context-list-errors", "{{ s.startswith(p) }}", {"s": "abc", "p": ["a"]}, {}),
+    ("endswith-none-errors", "{{ 'abc'.endswith(none) }}", {}, {}),
+    ("startswith-dict-errors-hf-chat", "{{ 'abc'.startswith({'a': 1}) }}", {}, {"syntax": "hf-chat"}),
     ("split", "{{ 'a,b,,c'.split(',') }} {{ ' a  b '.split() }} {{ 'a,b,c'.split(',', 1) }} {{ 'abc'.split('x') }}", {}, {}),
     ("rsplit", "{{ 'a,b,c'.rsplit(',', 1) }} {{ 'a b'.rsplit() }}", {}, {}),
     ("split-index", "{{ 'x</think>y'.split('</think>')[-1] }} {{ 'x</think>y'.split('</think>')[0] }}", {}, {}),
@@ -446,7 +451,8 @@ def undefined_name(message):
 
 
 def render_case(template, context, o):
-    """(kind, value): ('expected', str), ('error', message),
+    """(kind, value): ('expected', str), ('error', message: a TemplateError's or a
+    TypeError's),
     ('undefined-error', name), ('syntax-error', line) or ('compile-error',
     Python's SyntaxError message)."""
     try:
@@ -478,6 +484,10 @@ def render_case(template, context, o):
         if type(e) is not jinja2.TemplateError:
             raise
         return "error", e.message
+    except TypeError as e:
+        # A Python TypeError raised while rendering ('abc'.startswith(['a'])):
+        # the backend signals a render error with Python's message.
+        return "error", str(e)
 
 
 def gen_jinja():

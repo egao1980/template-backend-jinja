@@ -600,10 +600,10 @@ empty one an empty hash table), sequences as vectors."
 ;;; ---- Methods (str and dict) ----
 
 (defun %startswith-p (s prefix endp)
-  "str.startswith / str.endswith (ENDP): PREFIX a str, or a tuple of str read
-through TEMPLATE-ITEMS (a jinja-tuple; any other sequence is taken as well).
-Items are checked in order, as CPython does: the first match wins before a
-later non-str item is seen."
+  "str.startswith / str.endswith (ENDP): PREFIX a str, or a tuple of str (a
+jinja-tuple, read through TEMPLATE-ITEMS). Any other value, a list included,
+is Python's TypeError (issue #7). Items are checked in order, as CPython does:
+the first match wins before a later non-str item is seen."
   (let ((name (if endp "endswith" "startswith")))
     (flet ((match-p (p)
              (unless (stringp p)
@@ -615,7 +615,7 @@ later non-str item is seen."
                         (string= p s :start2 (- ls lp))
                         (string= p s :end2 lp))))))
       (cond ((stringp prefix) (and (match-p prefix) t))
-            ((%sequence-p prefix)
+            ((%tuple-p prefix)
              (and (some #'match-p (template-protocol:template-items prefix)) t))
             (t (%python-error "~A first arg must be str or a tuple of str, not ~A"
                               name (%py-type-name prefix)))))))
