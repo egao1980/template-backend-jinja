@@ -78,7 +78,26 @@
             ("{{ 'hello'.startswith((1, 'h')) }}" nil
              (:error "tuple for startswith must only contain str, not int"))
             ("{{ 'hello'.endswith(1) }}" nil
-             (:error "endswith first arg must be str or a tuple of str, not int")))))
+             (:error "endswith first arg must be str or a tuple of str, not int"))
+            ;; A list is not a tuple (issue #7).
+            ("{{ 'abc'.startswith(['a']) }}" nil
+             (:error "startswith first arg must be str or a tuple of str, not list"))
+            ("{{ 'abc'.endswith(['c']) }}" nil
+             (:error "endswith first arg must be str or a tuple of str, not list"))
+            ("{{ 'abc'.startswith([]) }}" nil
+             (:error "startswith first arg must be str or a tuple of str, not list"))
+            ("{{ 'abc'.startswith(p) }}" ,(ctx "p" (vector "a"))
+             (:error "startswith first arg must be str or a tuple of str, not list"))
+            ("{{ 'abc'.endswith(p) }}" ,(ctx "p" (list "c"))
+             (:error "endswith first arg must be str or a tuple of str, not list"))
+            ("{{ 'abc'.startswith({'a': 1}) }}" nil
+             (:error "startswith first arg must be str or a tuple of str, not dict"))
+            ("{{ 'abc'.endswith(none) }}" nil
+             (:error "endswith first arg must be str or a tuple of str, not NoneType"))
+            ("{{ 'abc'.startswith(1.5) }}" nil
+             (:error "startswith first arg must be str or a tuple of str, not float"))
+            ("{{ 'abc'.startswith(true) }}" nil
+             (:error "startswith first arg must be str or a tuple of str, not bool")))))
     (dolist (mode +modes+)
       (dolist (syntax '(:jinja :hf-chat))
         (testing (format nil "~(~A ~A~)" mode syntax)

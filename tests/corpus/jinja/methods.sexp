@@ -21,6 +21,36 @@
  :context (:dict)
  :expected "True True True False")
 
+(:case "startswith-list-errors"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ 'abc'.startswith(['a']) }}"
+ :context (:dict)
+ :error "startswith first arg must be str or a tuple of str, not list")
+
+(:case "endswith-list-errors"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ 'abc'.endswith(['c']) }}"
+ :context (:dict)
+ :error "endswith first arg must be str or a tuple of str, not list")
+
+(:case "startswith-context-list-errors"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ s.startswith(p) }}"
+ :context (:dict ("s" "abc") ("p" #("a")))
+ :error "startswith first arg must be str or a tuple of str, not list")
+
+(:case "endswith-none-errors"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ 'abc'.endswith(none) }}"
+ :context (:dict)
+ :error "endswith first arg must be str or a tuple of str, not NoneType")
+
+(:case "startswith-dict-errors-hf-chat"
+ :syntax :hf-chat
+ :template "{{ 'abc'.startswith({'a': 1}) }}"
+ :context (:dict)
+ :error "startswith first arg must be str or a tuple of str, not dict")
+
 (:case "split"
  :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ 'a,b,,c'.split(',') }} {{ ' a  b '.split() }} {{ 'a,b,c'.split(',', 1) }} {{ 'abc'.split('x') }}"
