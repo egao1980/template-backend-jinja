@@ -61,23 +61,83 @@
   (:documentation "VALUE as Python's str() (file header)."))
 
 (defmethod jinja-string (value)
-  (declare (ignore value))
-  (%stub "jinja-string"))
+  (%py-str value))
+
+(defmethod jinja-string ((value string))
+  value)
+
+;;; JINJA-TUPLE (python.lisp) through template-protocol 0.2.3's generic data
+;;; access: a sequence of its items, with Python's equality, order, "in"
+;;; and str().
+
+(defmethod template-protocol:template-items ((object jinja-tuple))
+  (jinja-tuple-items object))
+
+(defmethod template-protocol:template-length ((object jinja-tuple))
+  (length (jinja-tuple-items object)))
+
+(defmethod template-protocol:template-truthy-p ((value jinja-tuple))
+  (plusp (length (jinja-tuple-items value))))
+
+(defmethod template-protocol:template-get ((object jinja-tuple) key)
+  (template-protocol:template-get (jinja-tuple-items object) key))
+
+(defmethod template-protocol:template-equal ((a jinja-tuple) b)
+  (%py-eq a b))
+
+(defmethod template-protocol:template-equal (a (b jinja-tuple))
+  (%py-eq a b))
+
+(defmethod template-protocol:template-compare ((a jinja-tuple) (b jinja-tuple))
+  (cond ((%py-lt a b) -1)
+        ((%py-lt b a) 1)
+        (t 0)))
+
+(defmethod template-protocol:template-contains-p ((container jinja-tuple) item)
+  (%py-in item container))
+
+(defmethod template-protocol:template-string ((value jinja-tuple))
+  (%py-str value))
 
 (defclass jinja-namespace (template-protocol:template-namespace)
   ()
   (:documentation "Jinja's namespace() in its sandbox: names starting with
 \"_\" read as undefined (file header)."))
 
+(defun %underscore-name-p (name)
+  (and (stringp name) (plusp (length name)) (char= (char name 0) #\_)))
+
 (defmethod template-protocol:template-get ((object jinja-namespace) key)
-  (declare (ignore key))
-  (%stub "the jinja namespace's underscore read rule"))
+  (if (%underscore-name-p key)
+      (values (%undefined key) nil)
+      (call-next-method)))
 
 (defclass hf-chat-namespace (jinja-namespace)
   ()
   (:documentation "transformers' namespace(): no attribute names starting
 with \"_\" are stored (file header)."))
 
+(defun %hf-chat-underscore-message (name)
+  (format nil "Chat templates cannot store underscore-prefixed attributes on a ~
+namespace, but got ~A. Please rename the attribute." (%py-repr name)))
+
 (defmethod template-protocol:template-set-attribute ((object hf-chat-namespace) name value)
-  (declare (ignore name value))
-  (%stub "the hf-chat namespace's attribute check"))
+  (if (%underscore-name-p name)
+      (restart-case (error 'template-protocol:template-render-error
+                           :message (%hf-chat-underscore-message name))
+        (continue ()
+          :report "Skip this assignment."
+          nil))
+      (call-next-method)))
+
+(defun %make-namespace (class mappings)
+  "A fresh namespace of CLASS (JINJA-NAMESPACE or HF-CHAT-NAMESPACE) holding
+the entries of MAPPINGS, later ones winning. Each entry is stored through
+TEMPLATE-SET-ATTRIBUTE, so an HF-CHAT-NAMESPACE refuses \"_\" names as it
+is made (CONTINUE skips that entry)."
+  (let ((ns (change-class (template-protocol:make-template-namespace) class)))
+    (dolist (m mappings ns)
+      (unless (or (%mapping-p m) (template-protocol:template-namespace-p m))
+        (%python-error "namespace() takes mappings, got '~A'" (%py-type-name m)))
+      (loop for (k . v) in (%mapping-entries m)
+            do (template-protocol:template-set-attribute ns k v)))))

@@ -60,5 +60,16 @@
 (defun render-chat-template (template messages &key (tools :null) (documents :null)
                                                     add-generation-prompt extra env)
   "Render a chat template over one conversation (file header)."
-  (declare (ignore template messages tools documents add-generation-prompt extra env))
-  (%stub "render-chat-template"))
+  (let ((context (make-hash-table :test 'equal)))
+    (setf (gethash "messages" context) messages
+          (gethash "tools" context) tools
+          (gethash "documents" context) documents
+          (gethash "add_generation_prompt" context) (and add-generation-prompt t))
+    (when extra
+      (maphash (lambda (k v) (setf (gethash k context) v)) extra))
+    (template-protocol:render-template
+     (if (stringp template)
+         (template-protocol:compile-template template
+                                             :env (or env (make-hf-chat-environment)))
+         template)
+     context)))

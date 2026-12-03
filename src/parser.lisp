@@ -72,7 +72,11 @@
 ;;;   a and b and c  (:and A B C) (one form per run of the same operator);
 ;;;                  or alike
 ;;;   a if c else b  (:cond C A B); a if c → (:cond C A (:global "jinja:undefined"))
-;;;   [a, b] (a, b)  (:list A B); (a) → A
+;;;   [a, b]         (:list A B)
+;;;   (a, b) a, b    (:global "tuple" A B) (a tuple, a safe global of both
+;;;                  runtimes); (a,) → (:global "tuple" A); () →
+;;;                  (:global "tuple"); (a) → A. As a method's argument
+;;;                  a tuple stays (:list A B): x.startswith(('a', 'b'))
 ;;;   {k: v}         (:dict (K V) ...)
 ;;;   m(args)        m a macro of the template: (:call-expr "m" (ARGS')),
 ;;;                  evaluated where it stands (and / or / if-else
@@ -159,8 +163,602 @@
 ;;;   an unterminated string literal   its opening quote
 ;;;   an expression ending too early   the closing "}}" or "%}"
 
+;;; ---- Parser state (bound by %PARSE-JINJA for one parse) ----
+
+(defvar *toks*)                         ; the token vector (lexer.lisp)
+(defvar *ix*)                           ; index of the current token
+(defvar *syntax*)
+(defvar *name*)
+(defvar *line-starts*)
+(defvar *macro-names* '()
+  "Names of every {% macro NAME %} of the source (a pre-scan, so calls before
+the definition and recursive calls lower as macro calls).")
+(defvar *frames* '()
+  "Enclosing constructs, innermost first: (:for RECURSIVE-P), (:for-else
+RECURSIVE-P), :macro, :call-body, :generation, :set-block.")
+(defvar *macros* '()
+  "Macro header entries, most recently completed first.")
+
+(defun %pos (tok)
+  (%offset-position *line-starts* (tok-start tok)))
+
+(defun %at (tok)
+  (multiple-value-bind (line column) (%pos tok)
+    (list :at line column)))
+
+(defun %fail (tok control &rest arguments)
+  (multiple-value-bind (line column) (%pos tok)
+    (error 'template-syntax-error :name *name* :line line :column column
+                                  :message (apply #'format nil control arguments))))
+
+(defun %describe (tok)
+  (case (tok-kind tok)
+    ((:name :op) (tok-value tok))
+    (:string "string")
+    ((:integer :float) "number")
+    (:var-end "end of print statement")
+    (:block-end "end of statement block")
+    (:eof "end of template")
+    (t (string-downcase (symbol-name (tok-kind tok))))))
+
+(defun %cur ()
+  (let ((tok (aref *toks* *ix*)))
+    (when (eq (tok-kind tok) :error)
+      (%fail tok "~A" (tok-value tok)))
+    tok))
+
+(defun %look ()
+  (let ((i (1+ *ix*)))
+    (if (< i (length *toks*)) (aref *toks* i) (aref *toks* *ix*))))
+
+(defun %advance ()
+  (prog1 (%cur) (incf *ix*)))
+
+(defun %op-p (tok &rest ops)
+  (and (eq (tok-kind tok) :op) (member (tok-value tok) ops :test #'string=) t))
+
+(defun %name-p (tok &rest names)
+  (and (eq (tok-kind tok) :name)
+       (or (null names) (member (tok-value tok) names :test #'string=))
+       t))
+
+(defun %accept-op (op)
+  (when (%op-p (%cur) op) (%advance)))
+
+(defun %accept-name (name)
+  (when (%name-p (%cur) name) (%advance)))
+
+(defun %expect-op (op)
+  (or (%accept-op op)
+      (%fail (%cur) "expected '~A', got '~A'" op (%describe (%cur)))))
+
+(defun %expect-kind (kind)
+  (if (eq (tok-kind (%cur)) kind)
+      (%advance)
+      (%fail (%cur) "expected ~A, got '~A'"
+             (string-downcase (symbol-name kind)) (%describe (%cur)))))
+
+(defun %expect-name (&optional name)
+  (if (if name (%name-p (%cur) name) (%name-p (%cur)))
+      (tok-value (%advance))
+      (%fail (%cur) "expected ~:[a name~;'~:*~A'~], got '~A'" name (%describe (%cur)))))
+
+;;; ---- Entry ----
+
+(defun %scan-macro-names (tokens)
+  (loop for i from 0 below (- (length tokens) 2)
+        when (and (eq (tok-kind (aref tokens i)) :block-begin)
+                  (%name-p (aref tokens (+ i 1)) "macro")
+                  (%name-p (aref tokens (+ i 2))))
+          collect (tok-value (aref tokens (+ i 2)))))
+
 (defun %parse-jinja (syntax source name)
   "The IR of SOURCE (a string) for SYNTAX (a JINJA-SYNTAX). NAME goes into
 conditions. See the file header."
-  (declare (ignore syntax source name))
-  (%stub "the Jinja parser"))
+  (multiple-value-bind (tokens line-starts) (%lex syntax source)
+    (let* ((*toks* tokens) (*ix* 0) (*syntax* syntax) (*name* name)
+           (*line-starts* line-starts)
+           (*macro-names* (%scan-macro-names tokens))
+           (*frames* '()) (*macros* '()))
+      (let ((body (%parse-body '() nil)))
+        `(:template (:syntax ,(jinja-syntax-keyword syntax)
+                     ,@(when *macros* `(:macros ,(reverse *macros*))))
+          ,@body)))))
+
+;;; ---- Bodies and statements ----
+
+(defun %parse-body (end-names open)
+  "Ops up to a block tag named in END-NAMES (its name consumed): (values OPS
+END-NAME END-BEGIN-TOKEN). At the end of the source with END-NAMES: an
+unclosed block, reported at OPEN."
+  (let ((ops '()))
+    (loop
+      (let ((tok (%cur)))
+        (ecase (tok-kind tok)
+          (:text (%advance) (push (list :text (tok-value tok) (%at tok)) ops))
+          (:var-begin
+           (%advance)
+           (let ((expr (%parse-tuple)))
+             (%expect-kind :var-end)
+             (push (%output-op expr (%at tok)) ops)))
+          (:block-begin
+           (let ((name-tok (%look)))
+             (when (and end-names (%name-p name-tok) (member (tok-value name-tok) end-names
+                                                             :test #'string=))
+               (%advance) (%advance)
+               (return (values (nreverse ops) (tok-value name-tok) tok))))
+           (%advance)
+           (let ((op (%parse-statement tok)))
+             (%expect-kind :block-end)
+             (when op (push op ops))))
+          (:eof
+           (when end-names
+             (%fail open "unexpected end of template: the block is not closed (expected ~{'~A'~^ or ~})"
+                    end-names))
+           (return (values (nreverse ops) nil nil)))
+          ((:var-end :block-end :name :string :integer :float :op)
+           (%fail tok "unexpected '~A'" (%describe tok))))))))
+
+(defun %parse-statements (end-names open &optional frame)
+  "The rest of a tag (its %}) and the body up to END-NAMES, with FRAME pushed."
+  (%accept-op ":")
+  (%expect-kind :block-end)
+  (let ((*frames* (if frame (cons frame *frames*) *frames*)))
+    (%parse-body end-names open)))
+
+(defun %parse-statement (begin)
+  "The statement after the BEGIN token: an op, or NIL (a macro definition)."
+  (let ((tok (%cur)))
+    (unless (%name-p tok)
+      (%fail tok "tag name expected"))
+    (let ((name (tok-value tok)))
+      (cond ((string= name "if") (%advance) (%parse-if-rest begin begin))
+            ((string= name "for") (%parse-for begin))
+            ((string= name "set") (%parse-set begin))
+            ((string= name "macro") (%parse-macro begin))
+            ((string= name "call") (%parse-call-block begin))
+            ((and (member name '("break" "continue") :test #'string=)
+                  (jinja-syntax-loop-controls *syntax*))
+             (%advance)
+             (%check-loop-control begin name)
+             (list (if (string= name "break") :break :continue) (%at begin)))
+            ((and (string= name "generation") (jinja-syntax-generation-tag *syntax*))
+             (%advance)
+             `(:let () ,@(%parse-statements '("endgeneration") begin :generation) ,(%at begin)))
+            (t (%fail begin "Encountered unknown tag '~A'." name))))))
+
+(defun %check-loop-control (begin name)
+  (dolist (f *frames* (%fail begin "'~A' outside loop" name))
+    (cond ((eq f :set-block))
+          ((and (consp f) (eq (car f) :for)) (return t))
+          ((and (consp f) (eq (car f) :for-else)))
+          (t (%fail begin "'~A' outside loop" name)))))
+
+(defun %parse-if-rest (begin open)
+  (let ((test (%parse-tuple :condexpr nil)))
+    (multiple-value-bind (body end end-begin) (%parse-statements '("elif" "else" "endif") open)
+      (cond ((string= end "elif")
+             `(:if ,test ,body (,(%parse-if-rest end-begin open)) ,(%at begin)))
+            ((string= end "else")
+             (let ((else (%parse-statements '("endif") open)))
+               (if else
+                   `(:if ,test ,body ,else ,(%at begin))
+                   `(:if ,test ,body ,(%at begin)))))
+            (t `(:if ,test ,body ,(%at begin)))))))
+
+(defun %parse-target-names (extra-end)
+  "Jinja's parse_assign_target as parse_tuple(simplified=True): a name, or
+names (in parentheses or not) → a string or a list of strings."
+  (let ((items '()) (tuple-p nil))
+    (loop
+      (when items (%expect-op ","))
+      (let ((tok (%cur)))
+        (when (or (member (tok-kind tok) '(:var-end :block-end))
+                  (%op-p tok ")")
+                  (and extra-end (%name-p tok extra-end)))
+          (return))
+        (cond ((%name-p tok)
+               (%advance)
+               (push (tok-value tok) items))
+              ((%op-p tok "(")
+               (%advance)
+               (let ((inner (%parse-target-names nil)))
+                 (%expect-op ")")
+                 (push inner items)))
+              (t (%fail tok "unexpected '~A'" (%describe tok)))))
+      (if (%op-p (%cur) ",") (setf tuple-p t) (return)))
+    (cond ((null items) (%fail (%cur) "Expected an expression, got '~A'" (%describe (%cur))))
+          (tuple-p (nreverse items))
+          (t (first items)))))
+
+(defun %parse-for (begin)
+  (%advance)
+  (let ((targets (%parse-target-names "in")))
+    (unless (or (stringp targets) (every #'stringp targets))
+      (%fail begin "nested loop targets are not supported"))
+    (%expect-name "in")
+    (let* ((iter (%parse-tuple :condexpr nil :extra-end "recursive"))
+           (filter (when (%accept-name "if") (%parse-expression)))
+           (recursive (and (%accept-name "recursive") t)))
+      (multiple-value-bind (body end)
+          (%parse-statements '("endfor" "else") begin (list :for recursive))
+        (let ((else (when (string= end "else")
+                      (%parse-statements '("endfor") begin (list :for-else recursive)))))
+          `(:for (,targets ,iter ,@(when filter `(:filter ,filter))
+                  ,@(when recursive '(:recursive t)))
+                 ,body
+                 ,@(when else `(:else ,else))
+                 ,(%at begin)))))))
+
+(defun %parse-set (begin)
+  (%advance)
+  (let ((tok (%cur)) target attr)
+    (cond ((and (%name-p tok) (%op-p (%look) "."))
+           (setf target (tok-value (%advance)))
+           (%advance)
+           (setf attr (%expect-name)))
+          (t
+           (setf target (%parse-target-names nil))
+           (unless (stringp target)
+             (%fail tok "tuple targets in set are not supported"))))
+    (flet ((make (expr)
+             (if attr
+                 `(:set-attr (:var ,target) ,attr ,expr ,(%at begin))
+                 `(:set ,target ,expr ,(%at begin)))))
+      (if (%accept-op "=")
+          (make (%parse-tuple))
+          (let ((filters (%parse-filter-specs)))
+            (let ((body (%parse-statements '("endset") begin :set-block)))
+              (make (%apply-filter-specs `(:capture ,@body) filters))))))))
+
+(defun %parse-signature ()
+  "( NAME [= DEFAULT], ... ) → parameters, each a string or (STRING DEFAULT)."
+  (%expect-op "(")
+  (let ((params '()) (defaults-p nil))
+    (loop until (%op-p (%cur) ")")
+          do (when params (%expect-op ","))
+             (let* ((tok (%cur)) (name (%expect-name)))
+               (cond ((%accept-op "=")
+                      (setf defaults-p t)
+                      (push (list name (%parse-expression)) params))
+                     (defaults-p (%fail tok "non-default argument follows default argument"))
+                     (t (push name params)))))
+    (%expect-op ")")
+    (nreverse params)))
+
+(defun %parse-macro (begin)
+  (%advance)
+  (let* ((name (%expect-name))
+         (params (%parse-signature))
+         (body (%parse-statements '("endmacro") begin :macro)))
+    (push `(,name ,params ,@body) *macros*)
+    nil))
+
+(defun %parse-call-block (begin)
+  (%advance)
+  (let* ((params (when (%op-p (%cur) "(") (%parse-signature)))
+         (call (%parse-expression)))
+    (multiple-value-bind (name args)
+        (cond ((and (consp call) (eq (car call) :call-expr)) (values (second call) (third call)))
+              ((and (consp call) (eq (car call) :global)) (values (second call) (cddr call)))
+              (t (%fail begin "expected call")))
+      (let ((body (%parse-statements '("endcall") begin :call-body)))
+        `(:call ,name ,args :caller ,body
+                ,@(when params `(:caller-params ,params))
+                ,(%at begin))))))
+
+(defun %output-op (expr at)
+  "The op of {{ EXPR }} (header, OUTPUT)."
+  (cond ((stringp expr) `(:value ,expr ,at))
+        ((and (consp expr) (eq (car expr) :call-expr))
+         `(:call ,(second expr) ,(third expr) ,at))
+        ((and (consp expr) (eq (car expr) :global)
+              (string= (second expr) "raise_exception")
+              (eq (jinja-syntax-runtime *syntax*) :hf-chat)
+              (= (length expr) 3)
+              (not (and (consp (third expr)) (eq (car (third expr)) :kw))))
+         `(:raise ,(third expr) ,at))
+        (t `(:value (:filter "string" ,expr) ,at))))
+
+;;; ---- Expressions (jinja2 3.1.6 parser.py, level by level) ----
+
+(defun %parse-expression (&optional (condexpr t))
+  (if condexpr (%parse-condexpr) (%parse-or)))
+
+(defun %parse-tuple (&key (condexpr t) extra-end explicit-parens)
+  (let ((items '()) (tuple-p nil))
+    (loop
+      (when items (%expect-op ","))
+      (let ((tok (%cur)))
+        (when (or (member (tok-kind tok) '(:var-end :block-end))
+                  (%op-p tok ")")
+                  (and extra-end (%name-p tok extra-end)))
+          (return)))
+      (push (%parse-expression condexpr) items)
+      (if (%op-p (%cur) ",") (setf tuple-p t) (return)))
+    (cond (tuple-p `(:global "tuple" ,@(nreverse items)))
+          (items (first items))
+          (explicit-parens '(:global "tuple"))
+          (t (%fail (%cur) "Expected an expression, got '~A'" (%describe (%cur)))))))
+
+(defun %parse-condexpr ()
+  (let ((e1 (%parse-or)))
+    (loop while (%accept-name "if")
+          do (let* ((e2 (%parse-or))
+                    (e3 (if (%accept-name "else")
+                            (%parse-condexpr)
+                            '(:global "jinja:undefined"))))
+               (setf e1 `(:cond ,e2 ,e1 ,e3))))
+    e1))
+
+(defun %parse-run (word next head)
+  (let ((items (list (funcall next))))
+    (loop while (%accept-name word) do (push (funcall next) items))
+    (if (rest items) `(,head ,@(nreverse items)) (first items))))
+
+(defun %parse-or () (%parse-run "or" #'%parse-and :or))
+(defun %parse-and () (%parse-run "and" #'%parse-not :and))
+
+(defun %parse-not ()
+  (if (%accept-name "not")
+      `(:not ,(%parse-not))
+      (%parse-compare)))
+
+(defun %parse-compare ()
+  (let ((expr (%parse-math1)) (ops '()))
+    (loop
+      (let ((tok (%cur)))
+        (cond ((%op-p tok "==" "!=" "<" "<=" ">" ">=")
+               (%advance)
+               (push (cons (tok-value tok) (%parse-math1)) ops))
+              ((%name-p tok "in")
+               (%advance)
+               (push (cons "in" (%parse-math1)) ops))
+              ((and (%name-p tok "not") (%name-p (%look) "in"))
+               (%advance) (%advance)
+               (push (cons "notin" (%parse-math1)) ops))
+              (t (return)))))
+    (if (null ops)
+        expr
+        (let ((left expr) (forms '()))
+          (loop for (op . right) in (nreverse ops)
+                do (push (if (string= op "notin")
+                             `(:not (:op "in" ,left ,right))
+                             `(:op ,op ,left ,right))
+                         forms)
+                   (setf left right))
+          (if (rest forms) `(:and ,@(nreverse forms)) (first forms))))))
+
+(defun %parse-binary (ops next)
+  (let ((left (funcall next)))
+    (loop while (apply #'%op-p (%cur) ops)
+          do (let ((op (tok-value (%advance))))
+               (setf left `(:op ,op ,left ,(funcall next)))))
+    left))
+
+(defun %parse-math1 () (%parse-binary '("+" "-") #'%parse-concat))
+
+(defun %concat-operand (x)
+  (if (or (stringp x) (and (consp x) (eq (car x) :op) (equal (second x) "~")))
+      x
+      `(:filter "string" ,x)))
+
+(defun %parse-concat ()
+  (let ((args (list (%parse-math2))))
+    (loop while (%accept-op "~") do (push (%parse-math2) args))
+    (setf args (nreverse args))
+    (if (null (rest args))
+        (first args)
+        (let ((acc `(:op "~" ,(%concat-operand (first args)) ,(%concat-operand (second args)))))
+          (dolist (x (cddr args) acc)
+            (setf acc `(:op "~" ,acc ,(%concat-operand x))))))))
+
+(defun %parse-math2 () (%parse-binary '("*" "/" "//" "%") #'%parse-pow))
+(defun %parse-pow () (%parse-binary '("**") #'%parse-unary))
+
+(defun %parse-unary (&optional (with-filter t))
+  (let ((node (cond ((%accept-op "-")
+                     (let ((x (%parse-unary nil)))
+                       (if (realp x) (- x) `(:neg ,x))))
+                    ((%accept-op "+") (%parse-unary nil))
+                    (t (%parse-primary)))))
+    (setf node (%parse-postfix node))
+    (if with-filter (%parse-filter-expr node) node)))
+
+(defun %parse-primary ()
+  (let ((tok (%cur)))
+    (case (tok-kind tok)
+      (:name
+       (%advance)
+       (let ((v (tok-value tok)))
+         (cond ((member v '("true" "True") :test #'string=) :true)
+               ((member v '("false" "False") :test #'string=) :false)
+               ((member v '("none" "None") :test #'string=) :none)
+               (t `(:var ,v)))))
+      (:string
+       (%advance)
+       (let ((parts (list (tok-value tok))))
+         (loop while (eq (tok-kind (%cur)) :string)
+               do (push (tok-value (%advance)) parts))
+         (apply #'concatenate 'string (nreverse parts))))
+      ((:integer :float) (%advance) (tok-value tok))
+      (t
+       (cond ((%accept-op "(")
+              (prog1 (%parse-tuple :explicit-parens t)
+                (%expect-op ")")))
+             ((%op-p tok "[") (%advance) (%parse-list))
+             ((%op-p tok "{") (%advance) (%parse-dict))
+             (t (%fail tok "unexpected '~A'" (%describe tok))))))))
+
+(defun %parse-list ()
+  (let ((items '()))
+    (loop until (%op-p (%cur) "]")
+          do (when items (%expect-op ","))
+             (when (%op-p (%cur) "]") (return))
+             (push (%parse-expression) items))
+    (%expect-op "]")
+    `(:list ,@(nreverse items))))
+
+(defun %parse-dict ()
+  (let ((items '()))
+    (loop until (%op-p (%cur) "}")
+          do (when items (%expect-op ","))
+             (when (%op-p (%cur) "}") (return))
+             (let ((key (%parse-expression)))
+               (%expect-op ":")
+               (push (list key (%parse-expression)) items)))
+    (%expect-op "}")
+    `(:dict ,@(nreverse items))))
+
+(defun %parse-postfix (node)
+  (loop
+    (let ((tok (%cur)))
+      (cond ((%op-p tok "." "[") (setf node (%parse-subscript node)))
+            ((%op-p tok "(") (setf node (%parse-call node)))
+            (t (return node))))))
+
+(defun %parse-filter-expr (node)
+  (loop
+    (let ((tok (%cur)))
+      (cond ((%op-p tok "|") (setf node (%parse-filter node)))
+            ((%name-p tok "is") (setf node (%parse-test node)))
+            ((%op-p tok "(") (setf node (%parse-call node)))
+            (t (return node))))))
+
+(defun %parse-subscript (node)
+  (let ((tok (%advance)))
+    (if (%op-p tok ".")
+        (let ((attr (%cur)))
+          (case (tok-kind attr)
+            (:name (%advance) `(:get ,node ,(tok-value attr)))
+            (:integer (%advance) `(:get ,node ,(tok-value attr)))
+            (t (%fail attr "expected name or number"))))
+        (let ((args '()))
+          (loop until (%op-p (%cur) "]")
+                do (when args (%expect-op ","))
+                   (push (%parse-subscribed) args))
+          (%expect-op "]")
+          (let ((arg (if (rest args)
+                         `(:list ,@(mapcar (lambda (a)
+                                             (if (and (consp a) (eq (car a) :%slice))
+                                                 (%fail tok "a slice in a tuple subscript is not supported")
+                                                 a))
+                                           (nreverse args)))
+                         (first args))))
+            (if (and (consp arg) (eq (car arg) :%slice))
+                `(:slice ,node ,@(cdr arg))
+                `(:get ,node ,arg)))))))
+
+(defun %parse-subscribed ()
+  (let ((parts '()))
+    (if (%accept-op ":")
+        (push :none parts)
+        (let ((node (%parse-expression)))
+          (unless (%op-p (%cur) ":")
+            (return-from %parse-subscribed node))
+          (%advance)
+          (push node parts)))
+    (cond ((%op-p (%cur) ":") (push :none parts))
+          ((not (%op-p (%cur) "]" ",")) (push (%parse-expression) parts))
+          (t (push :none parts)))
+    (if (%accept-op ":")
+        (push (if (%op-p (%cur) "]" ",") :none (%parse-expression)) parts)
+        (push :none parts))
+    `(:%slice ,@(nreverse parts))))
+
+(defun %parse-call-args ()
+  "( ARGS ) → positional expressions, then (:kw NAME EXPR)."
+  (let ((open (%expect-op "(")) (args '()) (kwargs '()) (comma-p nil))
+    (loop until (%op-p (%cur) ")")
+          do (when comma-p
+               (%expect-op ",")
+               (when (%op-p (%cur) ")") (return)))
+             (let ((tok (%cur)))
+               (cond ((%op-p tok "*" "**")
+                      (%fail tok "*args and **kwargs are not supported"))
+                     ((and (%name-p tok) (%op-p (%look) "="))
+                      (%advance) (%advance)
+                      (push `(:kw ,(tok-value tok) ,(%parse-expression)) kwargs))
+                     (t
+                      (when kwargs
+                        (%fail open "invalid syntax for function call expression"))
+                      (push (%parse-expression) args))))
+             (setf comma-p t))
+    (%expect-op ")")
+    (append (nreverse args) (nreverse kwargs))))
+
+(defun %parse-call (callee)
+  (let ((tok (%cur)))
+    (%lower-call callee (%parse-call-args) tok)))
+
+(defun %kw-p (x) (and (consp x) (eq (car x) :kw)))
+
+(defun %innermost-for-recursive-p ()
+  (dolist (f *frames* nil)
+    (cond ((eq f :macro) (return nil))
+          ((and (consp f) (member (car f) '(:for :for-else))) (return (second f))))))
+
+(defun %lower-call (callee args tok)
+  "A call's lowering (header, EXPRESSIONS): method, macro, caller, loop,
+namespace / dict, or global."
+  (cond ((and (consp callee) (eq (car callee) :get) (stringp (third callee)))
+         ;; A tuple argument of a method is a list (str.startswith(('a', 'b'))):
+         ;; the registered methods take any sequence (header, EXPRESSIONS).
+         `(:method ,(second callee) ,(third callee)
+                   ,@(mapcar (lambda (a)
+                               (if (and (consp a) (eq (car a) :global)
+                                        (equal (second a) "tuple"))
+                                   `(:list ,@(cddr a))
+                                   a))
+                             args)))
+        ((not (and (consp callee) (eq (car callee) :var)))
+         (%fail tok "only names and methods can be called here"))
+        (t
+         (let ((n (second callee)))
+           (cond ((member n *macro-names* :test #'string=) `(:call-expr ,n ,args))
+                 ((and (string= n "caller") (member :macro *frames*))
+                  `(:call-expr "caller" ,args))
+                 ((and (string= n "loop") (= (length args) 1) (not (%kw-p (first args)))
+                       (%innermost-for-recursive-p))
+                  `(:recurse ,(first args)))
+                 ((member n '("namespace" "dict") :test #'string=)
+                  (let ((kws (remove-if-not #'%kw-p args)))
+                    `(:global ,n ,@(remove-if #'%kw-p args)
+                              ,@(when kws
+                                  `((:dict ,@(loop for (nil k v) in kws collect (list k v))))))))
+                 (t `(:global ,n ,@args)))))))
+
+(defun %parse-filter-specs ()
+  "| NAME [(ARGS)] ... → ((NAME . ARGS) ...)."
+  (let ((specs '()))
+    (loop while (%accept-op "|")
+          do (let ((name (%expect-name)))
+               (loop while (%accept-op ".")
+                     do (setf name (concatenate 'string name "." (%expect-name))))
+               (push (cons name (when (%op-p (%cur) "(") (%parse-call-args))) specs)))
+    (nreverse specs)))
+
+(defun %apply-filter-specs (node specs)
+  (dolist (spec specs node)
+    (setf node `(:filter ,(car spec) ,node ,@(cdr spec)))))
+
+(defun %parse-filter (node)
+  (%apply-filter-specs node (%parse-filter-specs)))
+
+(defun %parse-test (node)
+  (%advance)
+  (let* ((negated (and (%accept-name "not") t))
+         (name (%expect-name)))
+    (loop while (%accept-op ".")
+          do (setf name (concatenate 'string name "." (%expect-name))))
+    (let* ((tok (%cur))
+           (args (cond ((%op-p tok "(") (%parse-call-args))
+                       ((and (or (member (tok-kind tok) '(:name :string :integer :float))
+                                 (%op-p tok "[" "{"))
+                             (not (%name-p tok "else" "or" "and")))
+                        (when (%name-p tok "is")
+                          (%fail tok "You cannot chain multiple tests with is"))
+                        (list (%parse-postfix (%parse-primary))))
+                       (t '())))
+           (test `(:test ,name ,node ,@args)))
+      (if negated `(:not ,test) test))))

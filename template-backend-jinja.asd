@@ -5,15 +5,17 @@
   :license "MIT"
   ;; template-protocol: the IR, registries, conditions and emitters.
   ;; json-protocol: the context data model; tojson through ENCODE :style :python.
-  :depends-on ((:version "template-protocol" "0.2.2")
+  :depends-on ((:version "template-protocol" "0.2.3")
                (:version "json-protocol" "0.3.0"))
   :pathname "src"
   :serial t
   :components ((:file "package")
-               (:file "stubs")
                (:file "syntax")
+               (:file "python")
                (:file "values")
+               (:file "lexer")
                (:file "parser")
+               (:file "runtime")
                (:file "registry")
                (:file "environment"))
   :in-order-to ((test-op (test-op "template-backend-jinja/tests"))))

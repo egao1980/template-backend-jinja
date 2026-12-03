@@ -3,7 +3,7 @@
 ;;; The Jinja runtime: filters, tests, methods and globals in the
 ;;; template-protocol registries. Given: the names, their :safe marks (all
 ;;; are :safe, so the :untrusted profile allows them) and their Python
-;;; signatures. Stubbed: the bodies.
+;;; signatures. The bodies are in runtime.lisp.
 ;;;
 ;;; Semantics are Jinja 3.1.6's builtins with Python's value rules
 ;;; (values.lisp). Calling convention (template-protocol registries.lisp):
@@ -19,10 +19,11 @@
 ;;; them). Each runtime's environment (environment.lisp) registers its own
 ;;; entries under their plain Jinja names, and the environment's registry is
 ;;; read before the global one (validator, compiled code, interpreter):
-;;;   :jinja    +JINJA-RUNTIME+: "namespace" (JINJA-NAMESPACE, values.lisp)
+;;;   :jinja    +JINJA-RUNTIME+: "namespace" (JINJA-NAMESPACE, values.lisp),
+;;;             "tuple" (JINJA-TUPLE, python.lisp)
 ;;;   :hf-chat  +HF-CHAT-RUNTIME+: transformers' "tojson", "namespace"
 ;;;             (HF-CHAT-NAMESPACE), "raise_exception", "strftime_now",
-;;;             "dict"
+;;;             "dict", "tuple"
 ;;; So `x | tojson` is Jinja's under :jinja and transformers' under :hf-chat,
 ;;; and raise_exception / strftime_now exist only in an :hf-chat environment
 ;;; (the validator refuses them elsewhere, as Jinja has no such globals). The
@@ -133,7 +134,8 @@
   "(name description) of every global this system registers globally.")
 
 (defparameter +jinja-runtime+
-  '((:global "namespace" "namespace(*dicts): a JINJA-NAMESPACE holding the entries of the dicts (values.lisp)"))
+  '((:global "namespace" "namespace(*dicts): a JINJA-NAMESPACE holding the entries of the dicts (values.lisp)")
+    (:global "tuple" "tuple(*items): a JINJA-TUPLE of the items (python.lisp); the parser's (a, b)"))
   "(kind name description) of the :jinja environment's own entries.")
 
 (defparameter +hf-chat-runtime+
@@ -141,26 +143,71 @@
     (:global "namespace" "namespace(*dicts): an HF-CHAT-NAMESPACE holding the entries of the dicts; a key starting with _ is a TEMPLATE-RENDER-ERROR (values.lisp)")
     (:global "raise_exception" "raise_exception(message): TEMPLATE-RENDER-ERROR, message (JINJA-STRING message)")
     (:global "strftime_now" "strftime_now(format): *STRFTIME-NOW* (or now) formatted as Python's strftime")
-    (:global "dict" "dict(*dicts): transformers' TemplateDict, called: as Jinja's dict"))
+    (:global "dict" "dict(*dicts): transformers' TemplateDict, called: as Jinja's dict")
+    (:global "tuple" "tuple(*items): a JINJA-TUPLE of the items (python.lisp); the parser's (a, b)"))
   "(kind name description) of the :hf-chat environment's own entries.")
 
-(defun %stub-entry (kind name)
-  (lambda (&rest args)
-    (declare (ignore args))
-    (%stub (format nil "the ~(~A~) ~S" kind name))))
+(defparameter +entry-functions+
+  '((:filter
+     ("abs" . %f-abs) ("capitalize" . %f-capitalize) ("count" . %f-length)
+     ("d" . %f-default) ("default" . %f-default) ("dictsort" . %f-dictsort)
+     ("first" . %f-first) ("float" . %f-float) ("indent" . %f-indent) ("int" . %f-int)
+     ("items" . %f-items) ("join" . %f-join) ("last" . %f-last) ("length" . %f-length)
+     ("list" . %f-list) ("lower" . %f-lower) ("map" . %f-map) ("max" . %f-max)
+     ("min" . %f-min) ("reject" . %f-reject) ("rejectattr" . %f-rejectattr)
+     ("replace" . %f-replace) ("reverse" . %f-reverse) ("round" . %f-round)
+     ("safe" . %f-safe) ("select" . %f-select) ("selectattr" . %f-selectattr)
+     ("sort" . %f-sort) ("string" . %f-string) ("sum" . %f-sum) ("title" . %f-title)
+     ("tojson" . %f-tojson) ("trim" . %f-trim) ("unique" . %f-unique)
+     ("upper" . %f-upper) ("wordcount" . %f-wordcount))
+    (:test
+     ("boolean" . %t-boolean) ("defined" . %t-defined) ("divisibleby" . %t-divisibleby)
+     ("eq" . %t-eq) ("equalto" . %t-eq) ("==" . %t-eq) ("even" . %t-even)
+     ("false" . %t-false) ("float" . %t-float) ("ge" . %t-ge) (">=" . %t-ge)
+     ("gt" . %t-gt) (">" . %t-gt) ("greaterthan" . %t-gt) ("in" . %t-in)
+     ("integer" . %t-integer) ("iterable" . %t-iterable) ("le" . %t-le) ("<=" . %t-le)
+     ("lessthan" . %t-lt) ("lower" . %t-lower) ("lt" . %t-lt) ("<" . %t-lt)
+     ("mapping" . %t-mapping) ("ne" . %t-ne) ("!=" . %t-ne) ("none" . %t-none)
+     ("number" . %t-number) ("odd" . %t-odd) ("sameas" . %t-sameas)
+     ("sequence" . %t-sequence) ("string" . %t-string) ("true" . %t-true)
+     ("undefined" . %t-undefined) ("upper" . %t-upper))
+    (:method
+     ("strip" . %m-strip) ("lstrip" . %m-lstrip) ("rstrip" . %m-rstrip)
+     ("startswith" . %m-startswith) ("endswith" . %m-endswith) ("split" . %m-split)
+     ("rsplit" . %m-rsplit) ("splitlines" . %m-splitlines) ("lower" . %m-lower)
+     ("upper" . %m-upper) ("title" . %m-title) ("capitalize" . %m-capitalize)
+     ("replace" . %m-replace) ("find" . %m-find) ("count" . %m-count) ("join" . %m-join)
+     ("items" . %m-items) ("keys" . %m-keys) ("values" . %m-values) ("get" . %m-get))
+    (:global
+     ("dict" . %g-dict) ("range" . %g-range) ("jinja:undefined" . %g-undefined)))
+  "kind → (name . function) of the shared global registry (runtime.lisp).")
+
+(defparameter +runtime-functions+
+  '((:jinja (:global "namespace" . %g-namespace-jinja)
+            (:global "tuple" . %g-tuple))
+    (:hf-chat (:filter "tojson" . %f-tojson-hf-chat)
+              (:global "namespace" . %g-namespace-hf-chat)
+              (:global "raise_exception" . %g-raise-exception)
+              (:global "strftime_now" . %g-strftime-now)
+              (:global "dict" . %g-dict-hf-chat)
+              (:global "tuple" . %g-tuple)))
+  "runtime → (kind name . function) of each runtime's own entries.")
+
+(defun %entry-function (kind name)
+  (fdefinition (cdr (assoc name (cdr (assoc kind +entry-functions+)) :test #'string=))))
 
 (dolist (f +filters+)
-  (template-protocol:register-template-filter (first f) (%stub-entry :filter (first f))
+  (template-protocol:register-template-filter (first f) (%entry-function :filter (first f))
                                               :safe t))
 (dolist (test +tests+)
-  (template-protocol:register-template-test (first test) (%stub-entry :test (first test))
+  (template-protocol:register-template-test (first test) (%entry-function :test (first test))
                                             :safe t))
 (dolist (m +methods+)
   (template-protocol:register-template-method (first m) (second m)
-                                              (%stub-entry :method (second m))
+                                              (%entry-function :method (second m))
                                               :safe t))
 (dolist (g +globals+)
-  (template-protocol:register-template-global (first g) (%stub-entry :global (first g))
+  (template-protocol:register-template-global (first g) (%entry-function :global (first g))
                                               :safe t))
 
 (defun runtime-entries (runtime kind)
@@ -170,4 +217,8 @@ as MAKE-TEMPLATE-ENVIRONMENT takes them: ((name function :safe t)...)."
                           (:jinja +jinja-runtime+)
                           (:hf-chat +hf-chat-runtime+))
         when (eq k kind)
-          collect (list name (%stub-entry kind name) :safe t)))
+          collect (list name
+                        (fdefinition
+                         (cddr (find-if (lambda (e) (and (eq (first e) k) (string= (second e) name)))
+                                        (cdr (assoc runtime +runtime-functions+)))))
+                        :safe t)))
