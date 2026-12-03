@@ -1,0 +1,64 @@
+template-backend-jinja
+Copyright (c) 2026 Nikolai Matiushev. MIT licence (LICENSE).
+
+Third-party material in tests/corpus/chat/ (test data only; not part of the
+loaded system). Each directory holds one chat template exactly as published
+on the Hugging Face Hub, and the outputs transformers made from it. Each
+template keeps its own licence. Where the model repository has a LICENSE
+file, a copy sits next to the template; the Apache License 2.0 text is also
+in tests/corpus/chat/LICENSE-Apache-2.0.
+
+Directory / repository @ revision / licence (from the model card)
+
+  qwen2.5-7b-instruct
+    https://huggingface.co/Qwen/Qwen2.5-7B-Instruct @ a09a35458c702b33eeacc393d103063234e8bc28
+    Apache-2.0
+  qwen3-8b
+    https://huggingface.co/Qwen/Qwen3-8B @ b968826d9c46dd6066d109eabc6255188de91218
+    Apache-2.0
+  mistral-7b-instruct-v0.3
+    https://huggingface.co/mistralai/Mistral-7B-Instruct-v0.3 @ c170c708c41dac9275d15a8fff4eca08d52bab71
+    Apache-2.0 (no LICENSE file in the repository; licence from the model card)
+  mistral-small-3.1-24b-instruct-2503
+    https://huggingface.co/mistralai/Mistral-Small-3.1-24B-Instruct-2503 @ 6422280d08bb8453a133c022ef110d6fdef41559
+    Apache-2.0 (no LICENSE file in the repository; licence from the model card)
+  phi-3.5-mini-instruct
+    https://huggingface.co/microsoft/Phi-3.5-mini-instruct @ 2fe192450127e6a83f7441aef6e3ca586c338b77
+    MIT
+  phi-4-mini-instruct
+    https://huggingface.co/microsoft/Phi-4-mini-instruct @ cfbefacb99257ffa30c83adab238a50856ac3083
+    MIT
+  smollm2-1.7b-instruct
+    https://huggingface.co/HuggingFaceTB/SmolLM2-1.7B-Instruct @ 31b70e2e869a7173562077fd711b654946d38674
+    Apache-2.0 (no LICENSE file in the repository; licence from the model card)
+  smollm3-3b
+    https://huggingface.co/HuggingFaceTB/SmolLM3-3B @ a07cc9a04f16550a088caea529712d1d335b0ac1
+    Apache-2.0 (no LICENSE file in the repository; licence from the model card)
+  granite-3.3-8b-instruct
+    https://huggingface.co/ibm-granite/granite-3.3-8b-instruct @ 51dd4bc2ade4059a6bd87649d68aa11e4fb2529b
+    Apache-2.0 (no LICENSE file in the repository; licence from the model card)
+  granite-4.0-h-tiny
+    https://huggingface.co/ibm-granite/granite-4.0-h-tiny @ 791e0d3d28c86e106c9b6e0b4cecdee0375b6124
+    Apache-2.0 (no LICENSE file in the repository; licence from the model card)
+  olmo-2-1124-7b-instruct
+    https://huggingface.co/allenai/OLMo-2-1124-7B-Instruct @ 470b1fba1ae01581f270116362ee4aa1b97f4c84
+    Apache-2.0 (no LICENSE file in the repository; licence from the model card)
+  olmo-3-7b-instruct
+    https://huggingface.co/allenai/Olmo-3-7B-Instruct @ 6e5971d9eba42665f5bd5a0fcf047f299ce1dccc
+    Apache-2.0 (no LICENSE file in the repository; licence from the model card)
+  deepseek-r1
+    https://huggingface.co/deepseek-ai/DeepSeek-R1 @ 56d4cbbb4d29f4355bab4b9a39ccb717a14ad5ad
+    MIT
+  gpt-oss-20b
+    https://huggingface.co/openai/gpt-oss-20b @ 6cee5e81ee83917806bbde320786a8fb61efebee
+    Apache-2.0
+  glm-4.5
+    https://huggingface.co/zai-org/GLM-4.5 @ cbb2c7cfb52fa128a9660cb1a7a78e017899e115
+    MIT (no LICENSE file in the repository; licence from the model card)
+
+tests/corpus/jinja/ is our own test cases. Their expected outputs were made
+with Jinja 3.1.6 (BSD-3-Clause, https://github.com/pallets/jinja) and
+transformers 5.25.1 (Apache-2.0, https://github.com/huggingface/transformers)
+used as tools; no code from either is included.
+
+Gated or restrictively licensed templates (Llama, Gemma) are not included.

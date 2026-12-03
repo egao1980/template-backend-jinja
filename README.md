@@ -1,15 +1,15 @@
 # template-backend-jinja
 
-A Jinja front end for [template-protocol](https://github.com/egao1980/template-protocol). It parses Jinja 3.1 source into the template IR, so any template-protocol emitter can render it. The first target is Hugging Face chat templates, rendered byte for byte as transformers' `apply_chat_template` does.
+A Jinja front end for [template-protocol](https://github.com/egao1980/template-protocol) 0.2.2. It parses Jinja 3.1 source into the template IR, so any template-protocol emitter can render it. Jinja's scoping, `namespace()`, block `set`, macro calls in expressions, call blocks with parameters and recursive loops map straight onto the 0.2.0 IR. The first target is Hugging Face chat templates, rendered byte for byte as transformers' `apply_chat_template` does.
 
 Loading the system registers two syntaxes:
 
 | Syntax | What it is |
 |--------|-----------|
-| `:jinja` | Jinja 3.1 with its default whitespace options |
-| `:hf-chat` | Jinja as transformers renders chat templates: `trim_blocks` and `lstrip_blocks` on, loop controls, the `{% generation %}` tag |
+| `:jinja` | Jinja 3.1 with its defaults, sandboxed: its own `tojson` (HTML-safe, sorted keys), `namespace`, `dict`, `range` |
+| `:hf-chat` | Jinja as transformers renders chat templates: `trim_blocks` and `lstrip_blocks` on, loop controls, the `{% generation %}` tag, transformers' `tojson` (`json.dumps`), `raise_exception`, `strftime_now`, `dict` and `namespace` |
 
-It also registers the filters, tests, string and dict methods and globals (`namespace`, `dict`, `range`, `raise_exception`, `strftime_now`) that chat templates use, all allowed by the `:untrusted` profile.
+It also registers the filters, tests, and string and dict methods that chat templates use, all allowed by the `:untrusted` profile. Names are Jinja's own in both syntaxes: `make-jinja-environment` and `make-hf-chat-environment` register each runtime's `tojson`, `namespace` and the rest in the environment's own registry, which template-protocol reads before the global one. As in Jinja's sandbox, a namespace attribute whose name starts with `_` reads as undefined. Both environments use Jinja's default `Undefined` (template-protocol's `:shallow` mode): a missing name renders empty, an attribute of it is an error. `tojson` goes through json-protocol 0.3.0 (`encode :style :python`).
 
 ```lisp
 (template-backend-jinja:render-chat-template
