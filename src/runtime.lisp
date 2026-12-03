@@ -83,6 +83,16 @@ keyword that is not :NULL (no other keyword is ever a data value)."
 
 (defun %none-or-undefined-p (x) (or (%none-p x) (%undefined-p x)))
 
+;;; Value sizes (template-protocol 0.2.4 :value-size, environment.lisp): an
+;;; entry that builds a string or sequence from small inputs (join, indent,
+;;; replace, sum, tojson's indent) checks the size before building it, as
+;;; template-protocol's own "*", "+" and "~" do. Unlimited outside a render
+;;; or without the limit.
+
+(defun %check-size (n)
+  "Check N characters or elements against the render's :value-size."
+  (template-protocol:check-template-limit :value-size n))
+
 (defun %check-string (x what)
   (unless (stringp x)
     (%python-error "~A must be str, not ~A" what (%py-type-name x)))
@@ -173,10 +183,14 @@ CURRENT-TEMPLATE-ENVIRONMENT: its own registry, then the global one)."
 (defun %py-add (a b)
   (let ((na (%number-value a)) (nb (%number-value b)))
     (cond ((and na nb) (+ na nb))
-          ((and (stringp a) (stringp b)) (concatenate 'string a b))
+          ((and (stringp a) (stringp b))
+           (%check-size (+ (length a) (length b)))
+           (concatenate 'string a b))
           ((and (%tuple-p a) (%tuple-p b))
+           (%check-size (+ (length (%seq a)) (length (%seq b))))
            (apply #'%tuple (concatenate 'list (%seq a) (%seq b))))
           ((and (%sequence-p a) (%sequence-p b))
+           (%check-size (+ (length (%seq a)) (length (%seq b))))
            (concatenate 'simple-vector (%seq a) (%seq b)))
           (t (%python-error "unsupported operand type(s) for +: '~A' and '~A'"
                             (%py-type-name a) (%py-type-name b))))))
@@ -247,19 +261,24 @@ CURRENT-TEMPLATE-ENVIRONMENT: its own registry, then the global one)."
 (defpy %f-indent "indent" (s (width 4) (first nil) (blank nil))
   (let* ((indention (if (stringp width)
                         width
-                        (make-string (%check-integer width "width") :initial-element #\Space)))
+                        (let ((width (%check-integer width "width")))
+                          (%check-size width)
+                          (make-string (max width 0) :initial-element #\Space))))
          (lines (%py-splitlines (concatenate 'string (jinja-string s) (string #\Newline))))
-         (rv (if (%truthy blank)
-                 (format nil (concatenate 'string "~{~A~^" (string #\Newline)
-                                          (%escape-tildes indention) "~}")
-                         lines)
-                 (with-output-to-string (out)
-                   (write-string (or (first lines) "") out)
-                   (dolist (line (rest lines))
-                     (write-char #\Newline out)
-                     (when (plusp (length line)) (write-string indention out))
-                     (write-string line out))))))
-    (if (%truthy first) (concatenate 'string indention rv) rv)))
+         (size (+ (reduce #'+ lines :key #'length) (length lines)
+                  (* (length indention) (1+ (length lines))))))
+    (%check-size size)
+    (let ((rv (if (%truthy blank)
+                  (format nil (concatenate 'string "~{~A~^" (string #\Newline)
+                                           (%escape-tildes indention) "~}")
+                          lines)
+                  (with-output-to-string (out)
+                    (write-string (or (first lines) "") out)
+                    (dolist (line (rest lines))
+                      (write-char #\Newline out)
+                      (when (plusp (length line)) (write-string indention out))
+                      (write-string line out))))))
+      (if (%truthy first) (concatenate 'string indention rv) rv))))
 
 (defun %escape-tildes (s)
   (with-output-to-string (out)
@@ -274,10 +293,13 @@ CURRENT-TEMPLATE-ENVIRONMENT: its own registry, then the global one)."
   (let ((items (%py-items value)))
     (unless (%none-or-undefined-p attribute)
       (setf items (mapcar (%attrgetter attribute) items)))
-    (let ((sep (jinja-string d)))
+    (let ((sep (jinja-string d))
+          (items (mapcar #'jinja-string items)))
+      (%check-size (+ (reduce #'+ items :key #'length)
+                      (* (length sep) (max 0 (1- (length items))))))
       (with-output-to-string (out)
         (loop for (item . more) on items
-              do (write-string (jinja-string item) out)
+              do (write-string item out)
                  (when more (write-string sep out)))))))
 
 (defpy %f-list "list" (value)
@@ -357,8 +379,21 @@ CURRENT-TEMPLATE-ENVIRONMENT: its own registry, then the global one)."
 (defpy %f-rejectattr "rejectattr" (value &rest args &kwargs kwargs)
   (%select-or-reject value args kwargs t nil))
 
+(defun %replace-count (s old count)
+  "How many replacements str.replace(OLD, NEW, COUNT) makes in S."
+  (let ((found (if (zerop (length old))
+                   (1+ (length s))
+                   (loop with start = 0
+                         for i = (search old s :start2 start)
+                         while (and i (or (minusp count) (< n count)))
+                         count t into n
+                         do (setf start (+ i (length old)))
+                         finally (return n)))))
+    (if (minusp count) found (min found count))))
+
 (defun %py-replace (s old new count)
   "Python's str.replace(OLD, NEW, COUNT); COUNT negative: all."
+  (%check-size (+ (length s) (* (%replace-count s old count) (- (length new) (length old)))))
   (with-output-to-string (out)
     (if (zerop (length old))
         (let ((done 0))
@@ -478,7 +513,7 @@ empty one an empty hash table), sequences as vectors."
 (defun %json-indent (indent)
   (cond ((%none-p indent) nil)
         ((stringp indent) indent)
-        ((integerp indent) (max indent 0))
+        ((integerp indent) (%check-size indent) (max indent 0))
         (t (%python-error "indent must be an int or a str"))))
 
 (defun %html-safe (s)
@@ -644,6 +679,8 @@ empty one an empty hash table), sequences as vectors."
           unless (stringp item)
             do (%python-error "sequence item ~D: expected str instance, ~A found"
                               i (%py-type-name item)))
+    (%check-size (+ (reduce #'+ items :key #'length)
+                    (* (length s) (max 0 (1- (length items))))))
     (format nil (concatenate 'string "~{~A~^" (%escape-tildes s) "~}") items)))
 
 (defpy %m-items "items" (d) (%pairs (%mapping-entries d)))

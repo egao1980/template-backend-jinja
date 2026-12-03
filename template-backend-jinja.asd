@@ -1,11 +1,11 @@
 (defsystem "template-backend-jinja"
-  :version "0.1.0"
+  :version "0.2.0"
   :description "Jinja front end for template-protocol: Jinja 3.1 source to the template IR, Hugging Face chat-template preset (T1)"
   :author "egao1980"
   :license "MIT"
   ;; template-protocol: the IR, registries, conditions and emitters.
   ;; json-protocol: the context data model; tojson through ENCODE :style :python.
-  :depends-on ((:version "template-protocol" "0.2.3")
+  :depends-on ((:version "template-protocol" "0.2.4")
                (:version "json-protocol" "0.3.0"))
   :pathname "src"
   :serial t
@@ -32,7 +32,8 @@
                (:file "error-test")
                (:file "value-test")
                (:file "corpus-test")
-               (:file "chat-test"))
+               (:file "chat-test")
+               (:file "limits-test"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))
