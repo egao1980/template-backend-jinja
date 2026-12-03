@@ -108,9 +108,9 @@
                 (ctx "name" "Ann"))
                "Hi Ann!")))
   (testing "render-string with :hf-chat"
-    (ok (equal (tp:render-string :hf-chat "{% if true %}\n  ok\n{% endif %}\n" nil
+    (ok (equal (tp:render-string :hf-chat #.(c "{% if true %}\\n  ok\\n{% endif %}\\n") nil
                                  :env (j:make-hf-chat-environment))
-               "  ok\n")))
+               #.(c "  ok\\n"))))
   (testing "an environment's syntax is used for string sources"
     (ok (equal (tp:render-template
                 (tp:compile-template "{{ 1 + 1 }}" :env (j:make-jinja-environment))

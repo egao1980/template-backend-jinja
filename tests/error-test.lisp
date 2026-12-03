@@ -6,35 +6,35 @@
 (defparameter +syntax-errors+
   '(;; source                          line column  what
     ("{{ x"                             1 1   "unterminated {{")
-    ("a\n{% if x"                       2 1   "unterminated {%")
+    (#.(c "a\\n{% if x")                       2 1   "unterminated {%")
     ("ab{# c"                           1 3   "unterminated comment")
-    ("x\n  {% if a %}\nb"               2 3   "unclosed if")
+    (#.(c "x\\n  {% if a %}\\nb")               2 3   "unclosed if")
     ("{% for x in xs %}"                1 1   "unclosed for")
     ("a{% macro f() %}x"                1 2   "unclosed macro")
     ("{% set x %}y"                     1 1   "unclosed block set")
     ("{% raw %}x"                       1 1   "unclosed raw")
-    ("{% macro w() %}{% endmacro %}\n{% call w() %}x" 2 1 "unclosed call")
-    ("a\nb\n{% endif %}"                3 1   "stray endif")
-    ("{% if x %}\n{% endfor %}"         2 1   "end tag of another block")
-    ("x\n{% else %}"                    2 1   "stray else")
+    (#.(c "{% macro w() %}{% endmacro %}\\n{% call w() %}x") 2 1 "unclosed call")
+    (#.(c "a\\nb\\n{% endif %}")                3 1   "stray endif")
+    (#.(c "{% if x %}\\n{% endfor %}")         2 1   "end tag of another block")
+    (#.(c "x\\n{% else %}")                    2 1   "stray else")
     ("{% for x in y %}{% elif z %}{% endfor %}" 1 17 "elif in for")
-    ("line1\n{% frobnicate %}"          2 1   "unknown tag")
+    (#.(c "line1\\n{% frobnicate %}")          2 1   "unknown tag")
     ("{% generation %}{% endgeneration %}" 1 1 "generation without the tag")
     ("{{ a $ b }}"                      1 6   "bad token")
     ("{{ 'abc }}"                       1 4   "unterminated string")
-    ("ok\n{{ 1 + }}"                    2 8   "expression ends at }}")
-    ("\n\n{{ (1 + 2 }}"                 3 11  "unclosed parenthesis")
+    (#.(c "ok\\n{{ 1 + }}")                    2 8   "expression ends at }}")
+    (#.(c "\\n\\n{{ (1 + 2 }}")                 3 11  "unclosed parenthesis")
     ("{% if %}"                         1 7   "expression ends at %}")
     ("{{ x | }}"                        1 8   "filter name missing")
     ("{% for in xs %}"                  1 8   "for without a target")
-    ("{% for x in xs %}\n {% break %}{% endfor %}" 2 2 "break without loop controls")
+    (#.(c "{% for x in xs %}\\n {% break %}{% endfor %}") 2 2 "break without loop controls")
     ("{% for x in xs %}{% continue %}{% endfor %}" 1 18 "continue without loop controls")
     ("{% for x in xs recursive x %}{% endfor %}" 1 26 "junk after recursive")
     ("{% call(a w() %}{% endcall %}"    1 11  "unclosed caller parameters")))
 
 (defparameter +loop-control-errors+
   '(;; source (:hf-chat)               line column  what
-    ("{% for m in ms %}\n{% generation %}{% break %}{% endgeneration %}{% endfor %}"
+    (#.(c "{% for m in ms %}\\n{% generation %}{% break %}{% endgeneration %}{% endfor %}")
                                         2 17  "break in generation")
     ("{% for m in ms %}{% generation %}{{ m }}{% continue %}{% endgeneration %}{% endfor %}"
                                         1 41  "continue in generation")
@@ -43,7 +43,7 @@
     ("{% macro w() %}{{ caller() }}{% endmacro %}{% for x in xs %}{% call w() %}{% break %}{% endcall %}{% endfor %}"
                                         1 75  "break in call block")
     ("{% macro f() %}{% break %}{% endmacro %}" 1 16 "break in macro body")
-    ("a\n{% break %}"                   2 1   "break outside a loop")
+    (#.(c "a\\n{% break %}")                   2 1   "break outside a loop")
     ("{% if x %}{% continue %}{% endif %}" 1 11 "continue outside a loop"))
   "{% break %} / {% continue %} whose loop is outside a generation, call
 block or macro body, or with no loop (parser.lisp, SYNTAX ERRORS):

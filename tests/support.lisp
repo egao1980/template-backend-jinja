@@ -3,6 +3,31 @@
 ;;; Test support: IR helpers, the corpus reader, rendering in both modes.
 ;;; Public API only.
 
+;;; ---- C-style escapes ----
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun c (string)
+    "STRING with the C escapes \\n, \\r, \\t and \\\\ turned into the characters
+they name. CL string literals have no such escapes (\"a\\n\" reads as \"an\"),
+so table rows that need line breaks are written #.(c \"a\\\\n\")."
+    (with-output-to-string (out)
+      (let ((i 0)
+            (n (length string)))
+        (loop while (< i n)
+              do (let ((ch (char string i)))
+                   (cond ((and (char= ch #\\) (< (1+ i) n))
+                          (let ((next (char string (1+ i))))
+                            (write-char (case next
+                                          (#\n #\Newline)
+                                          (#\r #\Return)
+                                          (#\t #\Tab)
+                                          (t next))
+                                        out))
+                          (incf i 2))
+                         (t
+                          (write-char ch out)
+                          (incf i)))))))))
+
 ;;; ---- IR ----
 
 (defun strip-positions (x)
