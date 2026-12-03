@@ -13,7 +13,11 @@ globals, Undefined) and the case's own trim_blocks / lstrip_blocks /
 keep_trailing_newline / loopcontrols. Cases of syntax `hf-chat` render through
 transformers' own compile function, so they get transformers' environment:
 trim and lstrip on, loopcontrols, the `{% generation %}` tag, its tojson,
-raise_exception, strftime_now and namespace. The `chat` corpus renders real
+raise_exception, strftime_now, dict and namespace. A sandbox SecurityError from
+an unsafe attribute (a name starting with "_") is recorded as an undefined
+error naming it; transformers refusing to store such a name, as its message.
+A template Jinja parses but Python cannot compile (break inside
+{% generation %}) is a compile-error with Python's message. The `chat` corpus renders real
 chat templates through transformers' render_jinja_template, the function
 apply_chat_template calls. strftime_now reads a fixed clock: 2026-07-04
 09:05:03.
@@ -272,6 +276,17 @@ group("statements")([
     ("namespace-new-attr", "{% set ns = namespace() %}{% set ns.x = 'late' %}{{ ns.x }}", {}, {}),
     ("namespace-dict-arg", "{% set ns = namespace({'a': 1}, b=2) %}{{ ns.a }}{{ ns.b }}", {}, {}),
     ("namespace-hf-chat", "{% set ns = namespace(n=0) %}{% for x in 'ab' %}{% set ns.n = ns.n + 1 %}{% endfor %}{{ ns.n }} {{ ns }}", {}, {"syntax": "hf-chat"}),
+    ("namespace-underscore-read", "{% set ns = namespace(_x=1, a=2) %}[{{ ns._x }}][{{ ns._x is defined }}][{{ ns['_x'] }}]{{ ns.a }} {{ ns }}", {}, {}),
+    ("namespace-underscore-set", "{% set ns = namespace() %}{% set ns._y = 2 %}[{{ ns._y }}][{{ ns._y is undefined }}]{{ ns }}", {}, {}),
+    ("namespace-underscore-access-errors", "{% set ns = namespace(_x={'k': 1}) %}{{ ns._x.k }}", {}, {}),
+    ("namespace-underscore-hf-chat", "{% set ns = namespace(a=1) %}[{{ ns._a }}][{{ ns._a is defined }}][{{ ns['_a'] }}]", {}, {"syntax": "hf-chat"}),
+    ("namespace-underscore-make-hf-chat", "{% set ns = namespace(_x=1) %}ok", {}, {"syntax": "hf-chat"}),
+    ("namespace-underscore-set-hf-chat", "{% set ns = namespace(a=1) %}{% set ns._x = 1 %}ok", {}, {"syntax": "hf-chat"}),
+    ("dict-underscore-key", "{{ d._x }}|{{ d['_x'] }}|{{ d._x is defined }}", {"d": {"_x": 1}}, {}),
+    ("dict-underscore-key-hf-chat", "{{ d._x }}|{{ d['_x'] }}|{{ d._x is defined }}", {"d": {"_x": 1}}, {"syntax": "hf-chat"}),
+    ("dunder-attribute-undefined", "[{{ d.__class__ }}][{{ d.__class__ is defined }}][{{ 'a'.__class__ is defined }}][{{ xs.__len__ is defined }}]", {"d": {"a": 1}, "xs": [1]}, {}),
+    ("dunder-attribute-undefined-hf-chat", "[{{ d.__class__ }}][{{ d.__class__ is defined }}][{{ 'a'.__class__ is defined }}]", {"d": {"a": 1}}, {"syntax": "hf-chat"}),
+    ("dunder-access-errors", "{{ d.__class__.__name__ }}", {"d": {"a": 1}}, {}),
     ("macro-simple", "{% macro hi(name) %}Hi {{ name }}!{% endmacro %}{{ hi('Bob') }}", {}, {}),
     ("macro-defaults", "{% macro f(a, b='B', c=1 + 1) %}{{ a }}{{ b }}{{ c }}{% endmacro %}{{ f(1) }} {{ f(1, 2) }} {{ f(1, c=3) }}", {}, {}),
     ("macro-kwargs", "{% macro f(a, b) %}{{ a }}-{{ b }}{% endmacro %}{{ f(b='y', a='x') }}", {}, {}),
@@ -296,6 +311,7 @@ group("statements")([
     ("generation-tag", "{% for m in messages %}{% if m.role == 'assistant' %}{% generation %}{{ m.content }}{% endgeneration %}{% else %}{{ m.content }}{% endif %}|{% endfor %}", {"messages": MSGS}, {"syntax": "hf-chat"}),
     ("generation-scope", "{% set x = 'o' %}{% generation %}{% set x = 'g' %}{{ x }}{% endgeneration %}{{ x }}", {}, {"syntax": "hf-chat"}),
     ("hf-chat-trims", "{% for m in messages %}\n  {% if loop.first %}\n[{{ m.role }}]\n  {% endif %}\n{% endfor %}", {"messages": MSGS}, {"syntax": "hf-chat"}),
+    ("generation-loop-inside", "{% generation %}{% for x in [1, 2, 3] %}{% if x == 2 %}{% break %}{% endif %}{{ x }}{% endfor %}{% endgeneration %}", {}, {"syntax": "hf-chat"}),
 ])
 
 group("filters")([
@@ -333,6 +349,8 @@ group("filters")([
     ("tojson-unicode", "{{ s | tojson }} {{ s | tojson(ensure_ascii=true) }}", {"s": "é世 <&> '\n\t\u0001"}, {"syntax": "hf-chat"}),
     ("tojson-indent", "{{ d | tojson(indent=2) }}|{{ d | tojson(indent=4) }}|{{ [] | tojson(indent=2) }}|{{ {} | tojson(indent=2) }}", {"d": {"a": [1, {"b": None}], "c": {}}}, {"syntax": "hf-chat"}),
     ("tojson-separators-sort", "{{ d | tojson(separators=(',', ':')) }} {{ d | tojson(sort_keys=true) }}", {"d": {"b": 1, "a": [1, 2]}}, {"syntax": "hf-chat"}),
+    ("tojson-runtime-jinja", "{{ d | tojson }}", {"d": {"b": "<\u00e9>", "a": 1}}, {}),
+    ("tojson-runtime-hf-chat", "{{ d | tojson }}", {"d": {"b": "<\u00e9>", "a": 1}}, {"syntax": "hf-chat"}),
     ("jinja-tojson", "{{ 1 | tojson }} {{ 1.5 | tojson }} {{ none | tojson }} {{ true | tojson }} {{ {'b': 1, 'a': [true, 'x']} | tojson }} {{ s | tojson }}", {"s": "é世 <&> 'q' \"d\"\n"}, {}),
     ("jinja-tojson-context-sorted", "{{ tools | tojson }}", {"tools": [{"type": "function", "function": {"name": "f", "parameters": {"type": "object", "required": ["a"]}}}]}, {}),
     ("jinja-tojson-indent", "{{ d | tojson(indent=2) }}|{{ [] | tojson(indent=2) }}", {"d": {"b": [1, {"c": None}], "a": {}}}, {}),
@@ -396,6 +414,10 @@ group("syntax-errors")([
     ("stray-else", "x\n{% else %}", {}, {}),
     ("bad-token", "{{ a $ b }}", {}, {}),
     ("break-without-loop-controls", "{% for x in xs %}\n{% break %}{% endfor %}", {}, {}),
+    ("generation-break-hf-chat", "{% for m in messages %}\n{% generation %}{% break %}{% endgeneration %}{% endfor %}", {"messages": MSGS}, {"syntax": "hf-chat"}),
+    ("generation-continue-hf-chat", "{% for m in messages %}\n{% generation %}{{ m.role }}{% continue %}{% endgeneration %}{% endfor %}", {"messages": MSGS}, {"syntax": "hf-chat"}),
+    ("call-block-break-hf-chat", "{% macro w() %}{{ caller() }}{% endmacro %}{% for x in [1] %}{% call w() %}{% break %}{% endcall %}{% endfor %}", {}, {"syntax": "hf-chat"}),
+    ("break-outside-loop-hf-chat", "a\n{% break %}", {}, {"syntax": "hf-chat"}),
 ])
 
 
@@ -415,7 +437,8 @@ def undefined_name(message):
 
 def render_case(template, context, o):
     """(kind, value): ('expected', str), ('error', message),
-    ('undefined-error', name) or ('syntax-error', line)."""
+    ('undefined-error', name), ('syntax-error', line) or ('compile-error',
+    Python's SyntaxError message)."""
     try:
         if o.get("syntax") == "hf-chat":
             t = chat_utils()._cached_compile_jinja_template(template)
@@ -424,10 +447,23 @@ def render_case(template, context, o):
                           o.get("loop", False)).from_string(template)
     except jinja2.TemplateSyntaxError as e:
         return "syntax-error", e.lineno
+    except SyntaxError as e:
+        # Jinja accepted the template but Python refused the code generated
+        # for it ({% break %} inside a {% generation %} or call block): the
+        # template cannot be compiled. Python's line is not the template's.
+        return "compile-error", e.msg
     try:
         return "expected", t.render(**context)
     except jinja2.UndefinedError as e:
         return "undefined-error", undefined_name(e.message)
+    except jinja2.exceptions.SecurityError as e:
+        m = re.match(r"access to attribute '([^']*)' of '[^']*' object is unsafe\.$", e.message or "")
+        if m:
+            # The sandbox's unsafe undefined (is_safe_attribute refused the
+            # attribute), used: an undefined error about that attribute.
+            return "undefined-error", m.group(1)
+        # transformers' TemplateNamespace refusing an underscore name.
+        return "error", e.message
     except jinja2.TemplateError as e:
         if type(e) is not jinja2.TemplateError:
             raise
@@ -450,9 +486,9 @@ def gen_jinja():
             except Exception as e:
                 sys.exit(f"case {gname}/{name}: {type(e).__name__}: {e}")
             if gname == "syntax-errors":
-                assert kind == "syntax-error", (name, kind, value)
+                assert kind in ("syntax-error", "compile-error"), (name, kind, value)
             else:
-                assert kind != "syntax-error", (name, value)
+                assert kind not in ("syntax-error", "compile-error"), (name, value)
             lines.append(f"(:case {sx_string(name)}\n :syntax {options_sexp(o)}\n"
                          f" :template {sx_string(template)}\n :context {sx(context)}\n"
                          f" :{kind} {sx(value)})\n")

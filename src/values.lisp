@@ -14,13 +14,48 @@
 ;;;   strings quoted as Python repr does, ' preferred, " when the string
 ;;;   holds ' and no "), a namespace "<Namespace {'a': 1}>".
 ;;;
-;;; Namespaces are template-protocol's TEMPLATE-NAMESPACE (the global
-;;; "namespace", (:set-attr …)). The :hf-chat runtime makes HF-CHAT-NAMESPACEs
-;;; instead (registry.lisp, "hf-chat:namespace"): transformers'
-;;; TemplateNamespace, which refuses an attribute whose name starts with "_",
-;;; both when it is made (namespace(_x=1): TEMPLATE-RENDER-ERROR) and in
-;;; TEMPLATE-SET-ATTRIBUTE (TEMPLATE-RENDER-ERROR whose CONTINUE skips the
-;;; assignment, as for any refused :set-attr).
+;;; NAMESPACES. The global "namespace" of each runtime's environment
+;;; (registry.lisp) makes a JINJA-NAMESPACE (:jinja) or an HF-CHAT-NAMESPACE
+;;; (:hf-chat); both are template-protocol TEMPLATE-NAMESPACEs.
+;;;
+;;; UNDERSCORE NAMES: Jinja's sandbox (jinja2 3.1.6 sandbox.py; both
+;;; runtimes are sandboxed, :jinja as SandboxedEnvironment, :hf-chat as
+;;; ImmutableSandboxedEnvironment). SandboxedEnvironment.getattr / getitem
+;;; first get a Python attribute; when there is one, is_safe_attribute
+;;; decides: `not (attr.startswith("_") or is_internal_attribute(obj,
+;;; attr))`. A refused attribute is unsafe_undefined: an Undefined that
+;;; renders "", is false and not defined, and whose use (an access into it)
+;;; raises SecurityError "access to attribute '_x' of 'Namespace' object is
+;;; unsafe.". When the object has no such Python attribute, the item is
+;;; read as usual (dict keys are items, not attributes). In this data model:
+;;;   - reading a name starting with "_" from a JINJA-NAMESPACE (ns._x,
+;;;     ns['_x']) gives a TEMPLATE-UNDEFINED named after it, whether the
+;;;     namespace holds it or not: TEMPLATE-GET on a JINJA-NAMESPACE. An
+;;;     access into it under :shallow is TEMPLATE-UNDEFINED-ERROR with
+;;;     VARIABLE "_x" (Jinja: SecurityError; the corpus records it as an
+;;;     undefined error naming the attribute). Plain Jinja still stores it:
+;;;     namespace(_x=1) and {% set ns._x = 1 %} work, and the namespace's
+;;;     str() shows it ("<Namespace {'_x': 1}>").
+;;;   - a "_" key of a dict (hash table, TEMPLATE-DICT) reads as usual:
+;;;     d._x and d['_x'] are its value, in both runtimes.
+;;;   - Python's own attributes (d.__class__, 'a'.__class__, xs.__len__)
+;;;     do not exist here: missing keys, so undefined as in the sandbox;
+;;;     an access into one is TEMPLATE-UNDEFINED-ERROR naming it.
+;;;   - unsafe callables (is_safe_callable, the unsafe_callable /
+;;;     alters_data marks) and ImmutableSandboxedEnvironment's
+;;;     modifies_known_mutable (list.append, dict.update, …): no such
+;;;     methods are registered, so the validator refuses them when the
+;;;     template is compiled (TEMPLATE-FORBIDDEN-ERROR). transformers fails
+;;;     at render time (SecurityError); plain Jinja's SandboxedEnvironment
+;;;     would run list.append, which template data never allows.
+;;; HF-CHAT-NAMESPACE is transformers' TemplateNamespace on top: it refuses
+;;; to store a name starting with "_", both when it is made
+;;; (namespace(_x=1)) and in TEMPLATE-SET-ATTRIBUTE ({% set ns._x = 1 %}):
+;;; TEMPLATE-RENDER-ERROR with transformers' message, exactly
+;;;   Chat templates cannot store underscore-prefixed attributes on a
+;;;   namespace, but got '_x'. Please rename the attribute.
+;;; ('_x' is Python's repr of the name.) The CONTINUE restart of the refused
+;;; assignment skips it, as for any refused :set-attr.
 
 (defgeneric jinja-string (value)
   (:documentation "VALUE as Python's str() (file header)."))
@@ -29,10 +64,19 @@
   (declare (ignore value))
   (%stub "jinja-string"))
 
-(defclass hf-chat-namespace (template-protocol:template-namespace)
+(defclass jinja-namespace (template-protocol:template-namespace)
+  ()
+  (:documentation "Jinja's namespace() in its sandbox: names starting with
+\"_\" read as undefined (file header)."))
+
+(defmethod template-protocol:template-get ((object jinja-namespace) key)
+  (declare (ignore key))
+  (%stub "the jinja namespace's underscore read rule"))
+
+(defclass hf-chat-namespace (jinja-namespace)
   ()
   (:documentation "transformers' namespace(): no attribute names starting
-with \"_\" (file header)."))
+with \"_\" are stored (file header)."))
 
 (defmethod template-protocol:template-set-attribute ((object hf-chat-namespace) name value)
   (declare (ignore name value))

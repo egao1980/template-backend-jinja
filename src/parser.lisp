@@ -1,6 +1,6 @@
 (in-package #:template-backend-jinja)
 
-;;; Jinja → template-protocol 0.2.0 IR. NORMATIVE for T1; tests/parser-test.lisp
+;;; Jinja → template-protocol 0.2.1 IR (0.2.0's ops). NORMATIVE for T1; tests/parser-test.lisp
 ;;; holds the tables. Grammar, precedence, literals and whitespace control
 ;;; are Jinja 3.1.6's. Scoping is template-protocol's (ir.lisp, SCOPES),
 ;;; which is Jinja's: the lowering never adds hidden variables, buffers or
@@ -23,18 +23,19 @@
 ;;;            text (comments and raw blocks included) is one (:text …);
 ;;;            empty text makes no op. Line breaks in text become "\n".
 ;;;
-;;; RUNTIMES   The syntax's JINJA-SYNTAX-RUNTIME picks the registry names of
-;;;            the four entries transformers replaces (registry.lisp):
-;;;                              :jinja                :hf-chat
-;;;              x | tojson      (:filter "tojson" …)  (:filter "hf-chat:tojson" …)
-;;;              namespace(…)    (:global "namespace" …)
-;;;                                                    (:global "hf-chat:namespace" …)
-;;;              raise_exception(…)  (:global "raise_exception" …), not
-;;;                              registered: the validator refuses it, as
-;;;                              Jinja has no such global
-;;;                                                    (:global "hf-chat:raise_exception" …)
-;;;              strftime_now(…) likewise              (:global "hf-chat:strftime_now" …)
-;;;            Below, G(name) is the global name for the runtime.
+;;; RUNTIMES   Filter, test, method and global names are Jinja's plain
+;;;            names in both runtimes: x | tojson is (:filter "tojson" …),
+;;;            namespace(…) (:global "namespace" …), strftime_now(…)
+;;;            (:global "strftime_now" …). Which function a name means is
+;;;            the environment's business (registry.lisp, RUNTIMES): the
+;;;            :hf-chat environment registers transformers' tojson,
+;;;            namespace, raise_exception, strftime_now and dict, the :jinja
+;;;            one Jinja's namespace, over the shared global registry. The
+;;;            syntax's JINJA-SYNTAX-RUNTIME changes the lowering in one
+;;;            place: {{ raise_exception(M) }} as a whole output is (:raise
+;;;            M') under :hf-chat (OUTPUT); elsewhere, and under :jinja, it
+;;;            is (:global "raise_exception" M'), which the :jinja
+;;;            environment's validator refuses (Jinja has no such global).
 ;;;
 ;;; OUTPUT     {{ E }} → (:value (:filter "string" E')), or (:value E') when
 ;;;            E' is a string literal. "string" is Python's str(), so output
@@ -50,11 +51,12 @@
 ;;;                  true True → :true; false False → :false;
 ;;;                  none None → :none
 ;;;   name           (:var "name")
-;;;   a.b  a['b']    (:get A "b");  a[i] → (:get A I)
+;;;   a.b  a['b']    (:get A "b");  a[i] → (:get A I). Names starting
+;;;                  with "_" lower the same way; the sandbox's rule for
+;;;                  them is the namespace's (values.lisp, UNDERSCORE NAMES).
 ;;;   a[s:e:st]      (:slice A S E ST), a missing part :none
 ;;;   a.m(args)      (:method A "m" ARGS...)
 ;;;   a | f(args)    (:filter "f" A ARGS...); a | f → (:filter "f" A)
-;;;                  (tojson: RUNTIMES)
 ;;;   a is t(args)   (:test "t" A ARGS...); "is t x" takes one argument;
 ;;;                  a is not t → (:not (:test "t" A))
 ;;;   ARGS           positional expressions, then keyword arguments as
@@ -77,7 +79,7 @@
 ;;;   caller(args)   inside a macro body: (:call-expr "caller" (ARGS')).
 ;;;   loop(x)        inside the body or else of a recursive for, with no
 ;;;                  macro between: (:recurse X').
-;;;   g(args)        any other call: (:global G(g) ARGS...). For
+;;;   g(args)        any other call: (:global "g" ARGS...). For
 ;;;                  "namespace" and "dict" the keyword arguments become one
 ;;;                  last positional (:dict ("k" V)...) argument (their names
 ;;;                  are user data, never keywords): namespace(a=1) →
@@ -94,11 +96,15 @@
 ;;;                  loop.x is (:get (:var "loop") "x"), loop.depth and
 ;;;                  loop.depth0 included.
 ;;;   {% break %} {% continue %}  (:break) (:continue); only with
-;;;                  LOOP-CONTROLS, otherwise unknown tags.
+;;;                  LOOP-CONTROLS, otherwise unknown tags. Only where the
+;;;                  nearest enclosing for is not outside a generation, call
+;;;                  block, macro body or block set (SYNTAX ERRORS).
 ;;;   {% raw %}…{% endraw %}      text
 ;;;   {% generation %}X{% endgeneration %}  (GENERATION-TAG only)
 ;;;                  (:let () . X'): transformers makes it a call block, so it
-;;;                  is a scope.
+;;;                  is a scope, and its body is a Python function: a
+;;;                  {% break %} / {% continue %} in it whose loop is outside
+;;;                  is a syntax error (a for inside the generation is fine).
 ;;;
 ;;; ASSIGNMENT. Each {% set %} is one op where it stands; template-protocol's
 ;;; frames give Jinja's scoping (a set inside a for body, macro, call block,
@@ -131,6 +137,20 @@
 ;;;   a stray end / else / elif tag, an unknown tag (break / continue
 ;;;   without LOOP-CONTROLS, generation without GENERATION-TAG)
 ;;;                                    that tag's "{"
+;;;   {% break %} / {% continue %} (LOOP-CONTROLS on) with no enclosing
+;;;   for, or whose nearest enclosing for is outside a {% generation %},
+;;;   a call block body, a macro body or a block set
+;;;                                    that tag's "{". transformers
+;;;                                    compiles generation and call blocks
+;;;                                    to nested Python functions, so
+;;;                                    Python refuses the template
+;;;                                    (SyntaxError "'break' outside loop"
+;;;                                    / "'continue' not properly in loop",
+;;;                                    at a line of the generated code; the
+;;;                                    corpus records it as :compile-error).
+;;;                                    A block set is template-protocol's
+;;;                                    rule (no :break in a :capture); Jinja
+;;;                                    accepts that one.
 ;;;   an unexpected token in an expression
 ;;;                                    that token's first character
 ;;;   an unterminated string literal   its opening quote

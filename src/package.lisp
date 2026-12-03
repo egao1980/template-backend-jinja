@@ -11,7 +11,7 @@
    #:jinja-syntax-keep-trailing-newline #:jinja-syntax-loop-controls
    #:jinja-syntax-generation-tag #:jinja-syntax-runtime
    ;; Python values (values.lisp)
-   #:jinja-string #:hf-chat-namespace
+   #:jinja-string #:jinja-namespace #:hf-chat-namespace
    ;; environments and chat templates (environment.lisp)
    #:make-jinja-environment #:make-hf-chat-environment
    #:render-chat-template #:*strftime-now*))

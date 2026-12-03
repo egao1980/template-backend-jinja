@@ -51,29 +51,54 @@
                                 '("{{ raise_exception('no') if false }}{{ strftime_now('%Y') }}"
                                   "{% for x in xs %}{% if x %}{% break %}{% endif %}{% endfor %}"
                                   "{% generation %}{% set y = 1 %}{{ y }}{% endgeneration %}"))))
-        (let ((ir (tp:parse-template syntax src)))
-          (ok (equal (tp:validate-template ir :profile :untrusted) ir)
+        (let ((ir (tp:parse-template syntax src))
+              (env (if (eq syntax :hf-chat) (j:make-hf-chat-environment) (j:make-jinja-environment))))
+          (ok (equal (tp:validate-template ir :profile :untrusted :environment env) ir)
               (format nil "~(~A~): ~A" syntax src)))))))
 
 (deftest runtimes-are-separate
   (testing "transformers' globals are not Jinja's"
     (dolist (src '("{{ raise_exception('no') }}" "{{ strftime_now('%Y') }}"))
-      (ok (signals (tp:validate-template (tp:parse-template :jinja src) :profile :untrusted)
+      (ok (signals (tp:validate-template (tp:parse-template :jinja src) :profile :untrusted
+                                         :environment (j:make-jinja-environment))
+                   'tp:template-forbidden-error)
+          src)
+      (ok (signals (tp:compile-template src :env (j:make-jinja-environment))
                    'tp:template-forbidden-error)
           src)))
-  (testing "the runtime picks the registry names"
-    (ok (equal (body "{{ x | tojson }}") `((:value ,(s `(:filter "tojson" ,(v "x")))))))
-    (ok (equal (body "{{ x | tojson }}" :hf-chat)
-               `((:value ,(s `(:filter "hf-chat:tojson" ,(v "x")))))))
-    (ok (equal (body "{% set ns = namespace() %}")
-               '((:set "ns" (:global "namespace")))))
-    (ok (equal (body "{% set ns = namespace() %}" :hf-chat)
-               '((:set "ns" (:global "hf-chat:namespace")))))
-    (ok (equal (body "{{ strftime_now('%Y') }}" :hf-chat)
-               `((:value ,(s '(:global "hf-chat:strftime_now" "%Y"))))))
+  (testing "both runtimes write Jinja's plain names"
+    (dolist (syntax '(:jinja :hf-chat))
+      (ok (equal (body "{{ x | tojson }}" syntax) `((:value ,(s `(:filter "tojson" ,(v "x")))))))
+      (ok (equal (body "{% set ns = namespace() %}" syntax)
+                 '((:set "ns" (:global "namespace")))))
+      (ok (equal (body "{{ dict(a=1) }}" syntax)
+                 `((:value ,(s '(:global "dict" (:dict ("a" 1))))))))
+      (ok (equal (body "{{ strftime_now('%Y') }}" syntax)
+                 `((:value ,(s '(:global "strftime_now" "%Y")))))))
     (ok (equal (body "{{ raise_exception('no') }}" :hf-chat) '((:raise "no"))))
     (ok (equal (body "{{ raise_exception('no') }}")
-               `((:value ,(s '(:global "raise_exception" "no"))))))))
+               `((:value ,(s '(:global "raise_exception" "no")))))))
+  (testing "each environment resolves the names to its own runtime"
+    (let ((je (j:make-jinja-environment)) (he (j:make-hf-chat-environment)))
+      (flet ((entry (finder name env) (nth-value 0 (funcall finder name env))))
+        (ok (functionp (entry #'tp:find-template-filter "tojson" je)))
+        (ok (functionp (entry #'tp:find-template-filter "tojson" he)))
+        (ok (not (eq (entry #'tp:find-template-filter "tojson" je)
+                     (entry #'tp:find-template-filter "tojson" he)))
+            "two tojsons")
+        (ok (eq (entry #'tp:find-template-filter "tojson" je)
+                (entry #'tp:find-template-filter "tojson" nil))
+            ":jinja's tojson is Jinja's (the global one)")
+        (dolist (name '("namespace" "dict"))
+          (ok (not (eq (entry #'tp:find-template-global name je)
+                       (entry #'tp:find-template-global name he)))
+              name))
+        (ok (not (eq (entry #'tp:find-template-global "namespace" je)
+                     (entry #'tp:find-template-global "namespace" nil)))
+            ":jinja's namespace is not template-protocol's")
+        (dolist (name '("raise_exception" "strftime_now"))
+          (ok (functionp (entry #'tp:find-template-global name he)) name)
+          (ok (null (entry #'tp:find-template-global name je)) name))))))
 
 (deftest compile-template-with-jinja
   (testing "compile-template :syntax :jinja renders"
@@ -107,7 +132,7 @@
   '("abs" "capitalize" "count" "d" "default" "dictsort" "first" "float" "indent"
     "int" "items" "join" "last" "length" "list" "lower" "map" "max" "min" "reject"
     "rejectattr" "replace" "reverse" "round" "safe" "select" "selectattr" "sort"
-    "string" "sum" "title" "tojson" "hf-chat:tojson" "trim" "unique" "upper"
+    "string" "sum" "title" "tojson" "trim" "unique" "upper"
     "wordcount"))
 
 (defparameter +tests+
@@ -121,9 +146,15 @@
     "lower" "upper" "title" "capitalize" "replace" "find" "count" "join"))
 
 (defparameter +globals+
-  '("namespace" "dict" "range" "hf-chat:namespace" "hf-chat:raise_exception"
-    "hf-chat:strftime_now" "jinja:undefined")
-  "\"namespace\" is template-protocol's; the rest are this system's.")
+  '("namespace" "dict" "range" "jinja:undefined")
+  "The global registry: \"namespace\" is template-protocol's; the rest are
+this system's.")
+
+(defparameter +runtime-entries+
+  '((:jinja (:global "namespace"))
+    (:hf-chat (:filter "tojson") (:global "namespace") (:global "raise_exception")
+              (:global "strftime_now") (:global "dict")))
+  "Each runtime's own entries, in its environment's registry.")
 
 (deftest registry-entries
   (flet ((safe (finder name)
@@ -142,11 +173,31 @@
       (dolist (n '("items" "keys" "values" "get"))
         (ok (safe (lambda (n) (tp:find-template-method (make-hash-table) n)) n) n)
         (ok (safe (lambda (n) (tp:find-template-method (tp:template-dict '(:a 1)) n)) n) n)))
-    (testing "transformers' namespace is a template-protocol namespace"
-      (ok (typep (make-instance 'j:hf-chat-namespace) 'tp:template-namespace)))
-    (testing "Jinja's only names: transformers' globals are not registered plain"
+    (testing "each runtime's own entries, safe, in its environment"
+      (loop for (runtime . entries) in +runtime-entries+
+            for env = (if (eq runtime :hf-chat)
+                          (j:make-hf-chat-environment)
+                          (j:make-jinja-environment))
+            do (loop for (kind name) in entries
+                     do (ok (safe (lambda (n)
+                                    (funcall (ecase kind
+                                               (:filter #'tp:find-template-filter)
+                                               (:global #'tp:find-template-global))
+                                             n env))
+                                  name)
+                            (format nil "~(~A~) ~(~A~) ~A" runtime kind name)))))
+    (testing "the namespaces are template-protocol namespaces"
+      (ok (typep (make-instance 'j:jinja-namespace) 'tp:template-namespace))
+      (ok (typep (make-instance 'j:hf-chat-namespace) 'j:jinja-namespace)))
+    (testing "transformers' globals are not in the global registry"
       (dolist (n '("raise_exception" "strftime_now"))
-        (ok (null (tp:find-template-global n)) n)))
+        (ok (null (tp:find-template-global n nil)) n)))
+    (testing "no prefixed runtime names are left"
+      (dolist (n '("hf-chat:tojson" "hf-chat:namespace" "hf-chat:raise_exception"
+                   "hf-chat:strftime_now"))
+        (ok (null (or (tp:find-template-filter n (j:make-hf-chat-environment))
+                      (tp:find-template-global n (j:make-hf-chat-environment))))
+            n)))
     (testing "keyword arguments exist as keywords"
       (dolist (k '("ensure_ascii" "indent" "separators" "sort_keys" "attribute"
                    "reverse" "case_sensitive" "first" "width" "blank" "boolean"

@@ -167,18 +167,21 @@
   (check-expressions
    `(("range(3)" ,(s '(:global "range" 3)))
      ("range(1, n)" ,(s `(:global "range" 1 ,(v "n"))))
-     ("strftime_now('%Y-%m-%d')" ,(s '(:global "hf-chat:strftime_now" "%Y-%m-%d")) :hf-chat)
+     ("strftime_now('%Y-%m-%d')" ,(s '(:global "strftime_now" "%Y-%m-%d")) :hf-chat)
      ("strftime_now('%Y')" ,(s '(:global "strftime_now" "%Y")))
      ("namespace()" ,(s '(:global "namespace")))
      ("namespace(found=false, n=x)"
       ,(s `(:global "namespace" (:dict ("found" :false) ("n" ,(v "x"))))))
      ("namespace(d, a=1)" ,(s `(:global "namespace" ,(v "d") (:dict ("a" 1)))))
-     ("namespace(a=1)" ,(s '(:global "hf-chat:namespace" (:dict ("a" 1)))) :hf-chat)
+     ("namespace(a=1)" ,(s '(:global "namespace" (:dict ("a" 1)))) :hf-chat)
      ("dict(a=1)" ,(s '(:global "dict" (:dict ("a" 1)))))
      ("dict(a=1)" ,(s '(:global "dict" (:dict ("a" 1)))) :hf-chat)
      ("x if ok else raise_exception('no')"
-      ,(s `(:cond ,(v "ok") ,(v "x") (:global "hf-chat:raise_exception" "no"))) :hf-chat)
-     ("x | tojson(indent=2)" ,(s `(:filter "hf-chat:tojson" ,(v "x") (:kw "indent" 2))) :hf-chat)
+      ,(s `(:cond ,(v "ok") ,(v "x") (:global "raise_exception" "no"))) :hf-chat)
+     ("x | tojson(indent=2)" ,(s `(:filter "tojson" ,(v "x") (:kw "indent" 2))) :hf-chat)
+     ("x | tojson(indent=2)" ,(s `(:filter "tojson" ,(v "x") (:kw "indent" 2))))
+     ("ns._x" ,(s `(:get ,(v "ns") "_x")))
+     ("ns['_x']" ,(s `(:get ,(v "ns") "_x")) :hf-chat)
      ("caller()" ,(s '(:global "caller")))
      ("loop(xs)" ,(s `(:global "loop" ,(v "xs"))))
      ("unknown(1)" ,(s '(:global "unknown" 1))))))
@@ -242,7 +245,11 @@
    `(("{% generation %}a{{ x }}{% endgeneration %}b"
       ((:let () (:text "a") (:value ,(s (v "x")))) (:text "b")) :hf-chat)
      ("{% generation %}{% set y = 1 %}{% endgeneration %}{{ y }}"
-      ((:let () (:set "y" 1)) (:value ,(s (v "y")))) :hf-chat)))
+      ((:let () (:set "y" 1)) (:value ,(s (v "y")))) :hf-chat)
+     ("{% generation %}{% for x in xs %}{% break %}{% endfor %}{% endgeneration %}"
+      ((:let () (:for ("x" ,(v "xs")) ((:break))))) :hf-chat)
+     ("{% for x in xs %}{% generation %}{{ x }}{% endgeneration %}{% continue %}{% endfor %}"
+      ((:for ("x" ,(v "xs")) ((:let () (:value ,(s (v "x")))) (:continue)))) :hf-chat)))
   (ok (signals (tp:parse-template :jinja "{% generation %}a{% endgeneration %}")
                'tp:template-syntax-error)))
 
@@ -268,7 +275,7 @@
      ("{% if c %}{% set ns.a = 1 %}{% endif %}"
       ((:if ,(v "c") ((:set-attr ,(v "ns") "a" 1)))))
      ("{% set ns = namespace() %}{% set ns.a = 1 %}"
-      ((:set "ns" (:global "hf-chat:namespace")) (:set-attr ,(v "ns") "a" 1))
+      ((:set "ns" (:global "namespace")) (:set-attr ,(v "ns") "a" 1))
       :hf-chat))))
 
 (deftest block-set

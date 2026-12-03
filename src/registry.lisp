@@ -13,19 +13,29 @@
 ;;; system is loaded (+KEYWORD-ARGUMENTS+). A Python TypeError (bad or
 ;;; unknown argument, wrong type) is a TEMPLATE-RENDER-ERROR.
 ;;;
-;;; RUNTIMES. The registries are global, so the two runtimes (syntax.lisp)
-;;; differ by name. Plain names are Jinja's. Names starting "hf-chat:" are
-;;; transformers' and only the :hf-chat runtime's parser writes them; names
-;;; starting "jinja:" are the parser's own. Neither can be written in
-;;; template source (":" is not an identifier character). "namespace" is
-;;; template-protocol's own global (MAKE-TEMPLATE-NAMESPACE), not registered
-;;; here.
+;;; RUNTIMES (template-protocol 0.2.1 per-environment registries). The
+;;; global registry holds Jinja's builtins, the ones both runtimes share
+;;; (+FILTERS+, +TESTS+, +METHODS+, +GLOBALS+, Jinja's own tojson among
+;;; them). Each runtime's environment (environment.lisp) registers its own
+;;; entries under their plain Jinja names, and the environment's registry is
+;;; read before the global one (validator, compiled code, interpreter):
+;;;   :jinja    +JINJA-RUNTIME+: "namespace" (JINJA-NAMESPACE, values.lisp)
+;;;   :hf-chat  +HF-CHAT-RUNTIME+: transformers' "tojson", "namespace"
+;;;             (HF-CHAT-NAMESPACE), "raise_exception", "strftime_now",
+;;;             "dict"
+;;; So `x | tojson` is Jinja's under :jinja and transformers' under :hf-chat,
+;;; and raise_exception / strftime_now exist only in an :hf-chat environment
+;;; (the validator refuses them elsewhere, as Jinja has no such globals). The
+;;; one name the parser writes for itself, "jinja:undefined", is global and
+;;; cannot be written in template source (":" is not an identifier
+;;; character). RUNTIME-ENTRIES gives a runtime's entries in
+;;; MAKE-TEMPLATE-ENVIRONMENT's format.
 ;;;
 ;;; tojson (Jinja's do_tojson with the default policies):
 ;;;   htmlsafe_json_dumps(x, sort_keys=True, indent=indent): json.dumps with
 ;;;   ensure_ascii=True and sort_keys=True, then "<" ">" "&" "'" replaced by
-;;;   < > & '. Only INDENT is accepted.
-;;; hf-chat:tojson (transformers):
+;;;   \u003c \u003e \u0026 \u0027. Only INDENT is accepted.
+;;; tojson under :hf-chat (transformers):
 ;;;   json.dumps(x, ensure_ascii=False, indent=indent, separators=separators,
 ;;;   sort_keys=sort_keys); keys in the dict's own order unless SORT_KEYS.
 ;;; Both encode through json-protocol 0.3.0 (ENCODE :style :python, or
@@ -75,7 +85,6 @@
     ("sum" "sum(iterable, attribute=None, start=0)")
     ("title" "title(s)")
     ("tojson" "tojson(x, indent=None): Jinja's, HTML-safe, sorted keys (file header)")
-    ("hf-chat:tojson" "tojson(x, ensure_ascii=False, indent=None, separators=None, sort_keys=False): transformers' json.dumps (file header)")
     ("trim" "trim(value, chars=None)")
     ("unique" "unique(value, case_sensitive=False, attribute=None)")
     ("upper" "upper(s)")
@@ -120,11 +129,20 @@
 (defparameter +globals+
   '(("dict" "dict(*dicts): a fresh dict (EQUAL hash table) of their entries, in order")
     ("range" "range(stop) / range(start, stop, step=1): a list of integers")
-    ("hf-chat:namespace" "namespace(*dicts): an HF-CHAT-NAMESPACE holding the entries of the dicts; a key starting with _ is a TEMPLATE-RENDER-ERROR (values.lisp)")
-    ("hf-chat:raise_exception" "raise_exception(message): TEMPLATE-RENDER-ERROR, message (JINJA-STRING message)")
-    ("hf-chat:strftime_now" "strftime_now(format): *STRFTIME-NOW* (or now) formatted as Python's strftime")
     ("jinja:undefined" "(): a TEMPLATE-UNDEFINED (the else of a conditional expression without one)"))
-  "(name description) of every global this system registers.")
+  "(name description) of every global this system registers globally.")
+
+(defparameter +jinja-runtime+
+  '((:global "namespace" "namespace(*dicts): a JINJA-NAMESPACE holding the entries of the dicts (values.lisp)"))
+  "(kind name description) of the :jinja environment's own entries.")
+
+(defparameter +hf-chat-runtime+
+  '((:filter "tojson" "tojson(x, ensure_ascii=False, indent=None, separators=None, sort_keys=False): transformers' json.dumps (file header)")
+    (:global "namespace" "namespace(*dicts): an HF-CHAT-NAMESPACE holding the entries of the dicts; a key starting with _ is a TEMPLATE-RENDER-ERROR (values.lisp)")
+    (:global "raise_exception" "raise_exception(message): TEMPLATE-RENDER-ERROR, message (JINJA-STRING message)")
+    (:global "strftime_now" "strftime_now(format): *STRFTIME-NOW* (or now) formatted as Python's strftime")
+    (:global "dict" "dict(*dicts): transformers' TemplateDict, called: as Jinja's dict"))
+  "(kind name description) of the :hf-chat environment's own entries.")
 
 (defun %stub-entry (kind name)
   (lambda (&rest args)
@@ -144,3 +162,12 @@
 (dolist (g +globals+)
   (template-protocol:register-template-global (first g) (%stub-entry :global (first g))
                                               :safe t))
+
+(defun runtime-entries (runtime kind)
+  "The entries of RUNTIME (:jinja or :hf-chat) of KIND (:filter or :global)
+as MAKE-TEMPLATE-ENVIRONMENT takes them: ((name function :safe t)...)."
+  (loop for (k name) in (ecase runtime
+                          (:jinja +jinja-runtime+)
+                          (:hf-chat +hf-chat-runtime+))
+        when (eq k kind)
+          collect (list name (%stub-entry kind name) :safe t)))

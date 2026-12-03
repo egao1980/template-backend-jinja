@@ -57,3 +57,30 @@ b
 {% break %}{% endfor %}"
  :context (:dict)
  :syntax-error 2)
+
+(:case "generation-break-hf-chat"
+ :syntax :hf-chat
+ :template "{% for m in messages %}
+{% generation %}{% break %}{% endgeneration %}{% endfor %}"
+ :context (:dict ("messages" #((:dict ("role" "system") ("content" "Be brief.")) (:dict ("role" "user") ("content" "Hi")) (:dict ("role" "assistant") ("content" "Hello!")) (:dict ("role" "user") ("content" "Bye")))))
+ :compile-error "'break' outside loop")
+
+(:case "generation-continue-hf-chat"
+ :syntax :hf-chat
+ :template "{% for m in messages %}
+{% generation %}{{ m.role }}{% continue %}{% endgeneration %}{% endfor %}"
+ :context (:dict ("messages" #((:dict ("role" "system") ("content" "Be brief.")) (:dict ("role" "user") ("content" "Hi")) (:dict ("role" "assistant") ("content" "Hello!")) (:dict ("role" "user") ("content" "Bye")))))
+ :compile-error "'continue' not properly in loop")
+
+(:case "call-block-break-hf-chat"
+ :syntax :hf-chat
+ :template "{% macro w() %}{{ caller() }}{% endmacro %}{% for x in [1] %}{% call w() %}{% break %}{% endcall %}{% endfor %}"
+ :context (:dict)
+ :compile-error "'break' outside loop")
+
+(:case "break-outside-loop-hf-chat"
+ :syntax :hf-chat
+ :template "a
+{% break %}"
+ :context (:dict)
+ :compile-error "'break' outside loop")

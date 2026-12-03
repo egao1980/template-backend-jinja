@@ -232,6 +232,18 @@ b' | indent(first=true, width='> ') }}"
  :context (:dict ("d" (:dict ("b" 1) ("a" #(1 2)))))
  :expected "{\"b\":1,\"a\":[1,2]} {\"a\": [1, 2], \"b\": 1}")
 
+(:case "tojson-runtime-jinja"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ d | tojson }}"
+ :context (:dict ("d" (:dict ("b" "<é>") ("a" 1))))
+ :expected "{\"a\": 1, \"b\": \"\\u003c\\u00e9\\u003e\"}")
+
+(:case "tojson-runtime-hf-chat"
+ :syntax :hf-chat
+ :template "{{ d | tojson }}"
+ :context (:dict ("d" (:dict ("b" "<é>") ("a" 1))))
+ :expected "{\"b\": \"<é>\", \"a\": 1}")
+
 (:case "jinja-tojson"
  :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ 1 | tojson }} {{ 1.5 | tojson }} {{ none | tojson }} {{ true | tojson }} {{ {'b': 1, 'a': [true, 'x']} | tojson }} {{ s | tojson }}"

@@ -32,6 +32,57 @@
     ("{% for x in xs recursive x %}{% endfor %}" 1 26 "junk after recursive")
     ("{% call(a w() %}{% endcall %}"    1 11  "unclosed caller parameters")))
 
+(defparameter +loop-control-errors+
+  '(;; source (:hf-chat)               line column  what
+    ("{% for m in ms %}\n{% generation %}{% break %}{% endgeneration %}{% endfor %}"
+                                        2 17  "break in generation")
+    ("{% for m in ms %}{% generation %}{{ m }}{% continue %}{% endgeneration %}{% endfor %}"
+                                        1 41  "continue in generation")
+    ("{% for m in ms %}{% if m %}{% generation %}{% if m %}{% break %}{% endif %}{% endgeneration %}{% endif %}{% endfor %}"
+                                        1 54  "break in if in generation")
+    ("{% macro w() %}{{ caller() }}{% endmacro %}{% for x in xs %}{% call w() %}{% break %}{% endcall %}{% endfor %}"
+                                        1 75  "break in call block")
+    ("{% for x in xs %}{% set y %}{% continue %}{% endset %}{% endfor %}"
+                                        1 29  "continue in block set")
+    ("{% macro f() %}{% break %}{% endmacro %}" 1 16 "break in macro body")
+    ("a\n{% break %}"                   2 1   "break outside a loop")
+    ("{% if x %}{% continue %}{% endif %}" 1 11 "continue outside a loop"))
+  "{% break %} / {% continue %} whose loop is outside a generation, call
+block, macro body or block set, or with no loop (parser.lisp, SYNTAX ERRORS):
+transformers cannot compile these.")
+
+(defun check-syntax-error (syntax source line column what)
+  (let ((c (handler-case (progn (tp:parse-template syntax source :name "bad.jinja") nil)
+             (tp:template-syntax-error (c) c)
+             (error (c) c))))
+    (ok (typep c 'tp:template-syntax-error) (format nil "~A: ~S signals" what source))
+    (when (typep c 'tp:template-syntax-error)
+      (ok (equal (list (tp:template-error-line c) (tp:template-error-column c))
+                 (list line column))
+          (format nil "~A: ~S at ~D:~D, got ~D:~D" what source line column
+                  (tp:template-error-line c) (tp:template-error-column c)))
+      (ok (equal (tp:template-error-name c) "bad.jinja") (format nil "~A: name" what))
+      (ok (stringp (tp:template-error-message c)) (format nil "~A: message" what)))))
+
+(deftest loop-control-errors
+  (dolist (row +loop-control-errors+)
+    (destructuring-bind (source line column what) row
+      (check-syntax-error :hf-chat source line column what)))
+  (testing "plain Jinja with loop controls: the same rule"
+    (check-syntax-error (make-instance 'j:jinja-syntax :loop-controls t)
+                        "{% macro w() %}{{ caller() }}{% endmacro %}{% for x in xs %}{% call w() %}{% break %}{% endcall %}{% endfor %}"
+                        1 75 "break in call block (:jinja)")))
+
+(deftest mutating-methods-are-refused
+  (testing "no list or dict mutators: the validator refuses them at compile time"
+    (dolist (src '("{{ xs.append(1) }}" "{% set _ = d.update({'a': 1}) %}" "{{ xs.pop() }}"))
+      (ok (signals (tp:compile-template src :env (j:make-hf-chat-environment))
+                   'tp:template-forbidden-error)
+          (format nil "hf-chat: ~A" src))
+      (ok (signals (tp:compile-template src :env (j:make-jinja-environment))
+                   'tp:template-forbidden-error)
+          (format nil "jinja: ~A" src)))))
+
 (deftest syntax-errors
   (dolist (row +syntax-errors+)
     (destructuring-bind (source line column what) row

@@ -6,10 +6,18 @@
 ;;;   :jinja, profile :untrusted, undefined :shallow (Jinja's default
 ;;;   Undefined, which transformers uses too: a missing name renders empty,
 ;;;   attribute or item access on it signals TEMPLATE-UNDEFINED-ERROR),
-;;;   emitter :text; ARGS (MAKE-TEMPLATE-ENVIRONMENT's keys) override.
-;;; MAKE-HF-CHAT-ENVIRONMENT &rest args → the same with syntax :hf-chat.
-;;;   This is the :hf-chat preset: what transformers' apply_chat_template
-;;;   uses (syntax.lisp), untrusted.
+;;;   emitter :text, and the :jinja runtime's own registry entries
+;;;   (registry.lisp, RUNTIMES); ARGS (MAKE-TEMPLATE-ENVIRONMENT's keys)
+;;;   override. :FILTERS / :GLOBALS / :TESTS / :METHODS in ARGS are
+;;;   registered after the runtime's entries, so a same-named one replaces
+;;;   the runtime's.
+;;; MAKE-HF-CHAT-ENVIRONMENT &rest args → the same with syntax :hf-chat and
+;;;   the :hf-chat runtime's entries (transformers' tojson, namespace,
+;;;   raise_exception, strftime_now, dict). This is the :hf-chat preset:
+;;;   what transformers' apply_chat_template uses (syntax.lisp), untrusted.
+;;; The runtime comes from the constructor, not from the :syntax: a
+;;; JINJA-SYNTAX instance with :loop-controls t compiled in a
+;;; MAKE-JINJA-ENVIRONMENT gets Jinja's tojson.
 ;;;
 ;;; RENDER-CHAT-TEMPLATE template messages &key tools documents
 ;;;                      add-generation-prompt extra env → string
@@ -33,15 +41,21 @@
 (defvar *strftime-now* nil
   "NIL or (YEAR MONTH DAY HOUR MINUTE SECOND): the time strftime_now formats.")
 
+(defun %runtime-environment (runtime syntax args)
+  (destructuring-bind (&key filters globals &allow-other-keys) args
+    (apply #'template-protocol:make-template-environment
+           :filters (append (runtime-entries runtime :filter) filters)
+           :globals (append (runtime-entries runtime :global) globals)
+           (append args (list :syntax syntax :profile :untrusted
+                              :undefined :shallow :emitter :text)))))
+
 (defun make-jinja-environment (&rest args &key &allow-other-keys)
   "A template environment for Jinja (file header)."
-  (apply #'template-protocol:make-template-environment
-         (append args (list :syntax :jinja :profile :untrusted
-                            :undefined :shallow :emitter :text))))
+  (%runtime-environment :jinja :jinja args))
 
 (defun make-hf-chat-environment (&rest args &key &allow-other-keys)
   "The :hf-chat preset environment (file header)."
-  (apply #'make-jinja-environment (append args (list :syntax :hf-chat))))
+  (%runtime-environment :hf-chat :hf-chat args))
 
 (defun render-chat-template (template messages &key (tools :null) (documents :null)
                                                     add-generation-prompt extra env)

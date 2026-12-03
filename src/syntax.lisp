@@ -17,9 +17,11 @@
 ;;;                          {% endgeneration %} (a scope); when NIL it is an
 ;;;                          unknown tag
 ;;;   RUNTIME                :jinja (Jinja's own filters and globals) or
-;;;                          :hf-chat (transformers' overrides, below). It
-;;;                          picks the registry names the parser writes
-;;;                          (registry.lisp, parser.lisp "RUNTIMES").
+;;;                          :hf-chat (transformers' overrides, below). The
+;;;                          entries themselves live in the environments
+;;;                          (registry.lisp, environment.lisp); the parser
+;;;                          reads it only for {{ raise_exception(M) }}
+;;;                          (parser.lisp "RUNTIMES").
 ;;;   KEYWORD                the :syntax value written into the IR header
 ;;;
 ;;; HF-CHAT-SYNTAX is Hugging Face transformers' chat-template environment
@@ -31,7 +33,8 @@
 ;;;                      separators=separators, sort_keys=sort_keys)
 ;;;   globals            raise_exception, strftime_now (datetime.now()),
 ;;;                      namespace (refuses attribute names starting with
-;;;                      "_"); dict and range are Jinja's
+;;;                      "_"), dict (TemplateDict: called, Jinja's dict);
+;;;                      range is the sandbox's
 ;;; keep_trailing_newline stays False. AssistantTracker is the generation tag.
 ;;;
 ;;; Registered syntaxes:
@@ -40,7 +43,8 @@
 ;;;   :hf-chat  HF-CHAT-SYNTAX
 ;;; The two differ where Jinja and transformers differ: whitespace options,
 ;;; extensions, and the runtime (tojson, namespace, raise_exception,
-;;; strftime_now). Everything else is one shared runtime.
+;;; strftime_now, dict: each environment's own registry). Everything else
+;;; is the shared global registry.
 ;;;
 ;;; PARSE-TEMPLATE on a JINJA-SYNTAX returns the IR described in parser.lisp.
 ;;; It never calls READ or interns symbols. Errors: TEMPLATE-SYNTAX-ERROR with

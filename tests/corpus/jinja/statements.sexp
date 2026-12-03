@@ -325,6 +325,72 @@
  :context (:dict)
  :expected "2 <Namespace {'n': 2}>")
 
+(:case "namespace-underscore-read"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set ns = namespace(_x=1, a=2) %}[{{ ns._x }}][{{ ns._x is defined }}][{{ ns['_x'] }}]{{ ns.a }} {{ ns }}"
+ :context (:dict)
+ :expected "[][False][]2 <Namespace {'_x': 1, 'a': 2}>")
+
+(:case "namespace-underscore-set"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set ns = namespace() %}{% set ns._y = 2 %}[{{ ns._y }}][{{ ns._y is undefined }}]{{ ns }}"
+ :context (:dict)
+ :expected "[][True]<Namespace {'_y': 2}>")
+
+(:case "namespace-underscore-access-errors"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set ns = namespace(_x={'k': 1}) %}{{ ns._x.k }}"
+ :context (:dict)
+ :undefined-error "_x")
+
+(:case "namespace-underscore-hf-chat"
+ :syntax :hf-chat
+ :template "{% set ns = namespace(a=1) %}[{{ ns._a }}][{{ ns._a is defined }}][{{ ns['_a'] }}]"
+ :context (:dict)
+ :expected "[][False][]")
+
+(:case "namespace-underscore-make-hf-chat"
+ :syntax :hf-chat
+ :template "{% set ns = namespace(_x=1) %}ok"
+ :context (:dict)
+ :error "Chat templates cannot store underscore-prefixed attributes on a namespace, but got '_x'. Please rename the attribute.")
+
+(:case "namespace-underscore-set-hf-chat"
+ :syntax :hf-chat
+ :template "{% set ns = namespace(a=1) %}{% set ns._x = 1 %}ok"
+ :context (:dict)
+ :error "Chat templates cannot store underscore-prefixed attributes on a namespace, but got '_x'. Please rename the attribute.")
+
+(:case "dict-underscore-key"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ d._x }}|{{ d['_x'] }}|{{ d._x is defined }}"
+ :context (:dict ("d" (:dict ("_x" 1))))
+ :expected "1|1|True")
+
+(:case "dict-underscore-key-hf-chat"
+ :syntax :hf-chat
+ :template "{{ d._x }}|{{ d['_x'] }}|{{ d._x is defined }}"
+ :context (:dict ("d" (:dict ("_x" 1))))
+ :expected "1|1|True")
+
+(:case "dunder-attribute-undefined"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "[{{ d.__class__ }}][{{ d.__class__ is defined }}][{{ 'a'.__class__ is defined }}][{{ xs.__len__ is defined }}]"
+ :context (:dict ("d" (:dict ("a" 1))) ("xs" #(1)))
+ :expected "[][False][False][False]")
+
+(:case "dunder-attribute-undefined-hf-chat"
+ :syntax :hf-chat
+ :template "[{{ d.__class__ }}][{{ d.__class__ is defined }}][{{ 'a'.__class__ is defined }}]"
+ :context (:dict ("d" (:dict ("a" 1))))
+ :expected "[][False][False]")
+
+(:case "dunder-access-errors"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ d.__class__.__name__ }}"
+ :context (:dict ("d" (:dict ("a" 1))))
+ :undefined-error "__class__")
+
 (:case "macro-simple"
  :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% macro hi(name) %}Hi {{ name }}!{% endmacro %}{{ hi('Bob') }}"
@@ -473,3 +539,9 @@
  :context (:dict ("messages" #((:dict ("role" "system") ("content" "Be brief.")) (:dict ("role" "user") ("content" "Hi")) (:dict ("role" "assistant") ("content" "Hello!")) (:dict ("role" "user") ("content" "Bye")))))
  :expected "[system]
 ")
+
+(:case "generation-loop-inside"
+ :syntax :hf-chat
+ :template "{% generation %}{% for x in [1, 2, 3] %}{% if x == 2 %}{% break %}{% endif %}{{ x }}{% endfor %}{% endgeneration %}"
+ :context (:dict)
+ :expected "1")

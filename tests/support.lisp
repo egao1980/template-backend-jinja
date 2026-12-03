@@ -111,8 +111,13 @@ an access into an undefined value (NAME the name it stands for), or
 
 (defun same-outcome-p (outcome kind value)
   "Does OUTCOME match the corpus entry KIND VALUE? A syntax error matches
-on its line."
-  (and (eq (first outcome) kind)
-       (if (eq kind :syntax-error)
-           (eql (second outcome) value)
-           (equal (second outcome) value))))
+on its line. A :compile-error (Python refused the code Jinja generated, so
+the template cannot be compiled; VALUE is Python's message and its line is
+not the template's) matches any syntax error: the line and column are
+error-test.lisp's."
+  (case kind
+    (:syntax-error (and (eq (first outcome) :syntax-error)
+                        (eql (second outcome) value)))
+    (:compile-error (eq (first outcome) :syntax-error))
+    (t (and (eq (first outcome) kind)
+            (equal (second outcome) value)))))
