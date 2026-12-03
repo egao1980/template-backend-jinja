@@ -3,8 +3,10 @@
 ;;; Environments and chat templates (brief: "Jinja for chat templates").
 ;;;
 ;;; MAKE-JINJA-ENVIRONMENT &rest args → TEMPLATE-ENVIRONMENT with syntax
-;;;   :jinja, profile :untrusted, undefined :lenient, emitter :text; ARGS
-;;;   (MAKE-TEMPLATE-ENVIRONMENT's keys) override.
+;;;   :jinja, profile :untrusted, undefined :shallow (Jinja's default
+;;;   Undefined, which transformers uses too: a missing name renders empty,
+;;;   attribute or item access on it signals TEMPLATE-UNDEFINED-ERROR),
+;;;   emitter :text; ARGS (MAKE-TEMPLATE-ENVIRONMENT's keys) override.
 ;;; MAKE-HF-CHAT-ENVIRONMENT &rest args → the same with syntax :hf-chat.
 ;;;   This is the :hf-chat preset: what transformers' apply_chat_template
 ;;;   uses (syntax.lisp), untrusted.
@@ -35,7 +37,7 @@
   "A template environment for Jinja (file header)."
   (apply #'template-protocol:make-template-environment
          (append args (list :syntax :jinja :profile :untrusted
-                            :undefined :lenient :emitter :text))))
+                            :undefined :shallow :emitter :text))))
 
 (defun make-hf-chat-environment (&rest args &key &allow-other-keys)
   "The :hf-chat preset environment (file header)."

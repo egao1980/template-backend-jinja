@@ -11,7 +11,9 @@
       (ok (null (j:jinja-syntax-trim-blocks s)))
       (ok (null (j:jinja-syntax-lstrip-blocks s)))
       (ok (null (j:jinja-syntax-keep-trailing-newline s)))
-      (ok (null (j:jinja-syntax-generation-tag s)))))
+      (ok (null (j:jinja-syntax-loop-controls s)))
+      (ok (null (j:jinja-syntax-generation-tag s)))
+      (ok (eq (j:jinja-syntax-runtime s) :jinja))))
   (testing ":hf-chat is transformers' environment"
     (let ((s (tp:find-syntax :hf-chat)))
       (ok (typep s 'j:hf-chat-syntax))
@@ -20,7 +22,9 @@
       (ok (j:jinja-syntax-trim-blocks s))
       (ok (j:jinja-syntax-lstrip-blocks s))
       (ok (null (j:jinja-syntax-keep-trailing-newline s)))
-      (ok (j:jinja-syntax-generation-tag s)))))
+      (ok (j:jinja-syntax-loop-controls s))
+      (ok (j:jinja-syntax-generation-tag s))
+      (ok (eq (j:jinja-syntax-runtime s) :hf-chat)))))
 
 (deftest ir-header
   (testing "the header names the syntax"
@@ -29,15 +33,47 @@
     (ok (equal (parse "x" (make-instance 'j:jinja-syntax :trim-blocks t))
                '(:template (:syntax :jinja) (:text "x"))))))
 
+(defparameter +validating-sources+
+  '("{{ messages | length }}"
+    "{% for m in messages %}{{ m.content.strip() | tojson }}{% endfor %}"
+    "{% set ns = namespace(n=0) %}{% set ns.n = ns.n + 1 %}{{ ns.n }}"
+    "{% macro f(x) %}{{ x }}{% endmacro %}{{ f(1) | trim }}{% set y = f(2) %}"
+    "{% set x | upper %}a{{ b }}{% endset %}{{ x }}"
+    "{% macro w() %}{{ caller(1) }}{% endmacro %}{% call(n) w() %}{{ n }}{% endcall %}"
+    "{% for n in tree recursive %}{{ n.v }}{{ loop(n.c) if n.c }}{{ loop.depth }}{% endfor %}")
+  "Sources whose IR every runtime's validator accepts.")
+
 (deftest ir-validates
   (testing "parsed IR passes the :untrusted profile"
-    (dolist (src '("{{ messages | length }}"
-                   "{% for m in messages %}{{ m.content.strip() | tojson }}{% endfor %}"
-                   "{% set ns = namespace(n=0) %}{% set ns.n = ns.n + 1 %}{{ ns.n }}"
-                   "{% macro f(x) %}{{ x }}{% endmacro %}{{ f(1) | trim }}"
-                   "{{ raise_exception('no') if false }}{{ strftime_now('%Y') }}"))
-      (let ((ir (tp:parse-template :hf-chat src)))
-        (ok (equal (tp:validate-template ir :profile :untrusted) ir) src)))))
+    (dolist (syntax '(:jinja :hf-chat))
+      (dolist (src (append +validating-sources+
+                           (and (eq syntax :hf-chat)
+                                '("{{ raise_exception('no') if false }}{{ strftime_now('%Y') }}"
+                                  "{% for x in xs %}{% if x %}{% break %}{% endif %}{% endfor %}"
+                                  "{% generation %}{% set y = 1 %}{{ y }}{% endgeneration %}"))))
+        (let ((ir (tp:parse-template syntax src)))
+          (ok (equal (tp:validate-template ir :profile :untrusted) ir)
+              (format nil "~(~A~): ~A" syntax src)))))))
+
+(deftest runtimes-are-separate
+  (testing "transformers' globals are not Jinja's"
+    (dolist (src '("{{ raise_exception('no') }}" "{{ strftime_now('%Y') }}"))
+      (ok (signals (tp:validate-template (tp:parse-template :jinja src) :profile :untrusted)
+                   'tp:template-forbidden-error)
+          src)))
+  (testing "the runtime picks the registry names"
+    (ok (equal (body "{{ x | tojson }}") `((:value ,(s `(:filter "tojson" ,(v "x")))))))
+    (ok (equal (body "{{ x | tojson }}" :hf-chat)
+               `((:value ,(s `(:filter "hf-chat:tojson" ,(v "x")))))))
+    (ok (equal (body "{% set ns = namespace() %}")
+               '((:set "ns" (:global "namespace")))))
+    (ok (equal (body "{% set ns = namespace() %}" :hf-chat)
+               '((:set "ns" (:global "hf-chat:namespace")))))
+    (ok (equal (body "{{ strftime_now('%Y') }}" :hf-chat)
+               `((:value ,(s '(:global "hf-chat:strftime_now" "%Y"))))))
+    (ok (equal (body "{{ raise_exception('no') }}" :hf-chat) '((:raise "no"))))
+    (ok (equal (body "{{ raise_exception('no') }}")
+               `((:value ,(s '(:global "raise_exception" "no"))))))))
 
 (deftest compile-template-with-jinja
   (testing "compile-template :syntax :jinja renders"
@@ -60,9 +96,9 @@
   (let ((e (j:make-jinja-environment)) (h (j:make-hf-chat-environment))
         (o (j:make-hf-chat-environment :undefined :strict :profile :trusted)))
     (ok (eq (tp:environment-profile e) :untrusted))
-    (ok (eq (tp:environment-undefined e) :lenient))
+    (ok (eq (tp:environment-undefined e) :shallow))
     (ok (eq (tp:environment-profile h) :untrusted))
-    (ok (eq (tp:environment-undefined h) :lenient))
+    (ok (eq (tp:environment-undefined h) :shallow))
     (ok (equal (tp:render-template (tp:compile-template "{{ 'x' }}" :env h) nil) "x"))
     (ok (eq (tp:environment-undefined o) :strict))
     (ok (eq (tp:environment-profile o) :trusted))))
@@ -71,7 +107,8 @@
   '("abs" "capitalize" "count" "d" "default" "dictsort" "first" "float" "indent"
     "int" "items" "join" "last" "length" "list" "lower" "map" "max" "min" "reject"
     "rejectattr" "replace" "reverse" "round" "safe" "select" "selectattr" "sort"
-    "string" "sum" "title" "tojson" "trim" "unique" "upper" "wordcount"))
+    "string" "sum" "title" "tojson" "hf-chat:tojson" "trim" "unique" "upper"
+    "wordcount"))
 
 (defparameter +tests+
   '("boolean" "defined" "divisibleby" "eq" "equalto" "==" "even" "false" "float"
@@ -84,8 +121,9 @@
     "lower" "upper" "title" "capitalize" "replace" "find" "count" "join"))
 
 (defparameter +globals+
-  '("namespace" "dict" "range" "raise_exception" "strftime_now"
-    "jinja:buffer" "jinja:undefined"))
+  '("namespace" "dict" "range" "hf-chat:namespace" "hf-chat:raise_exception"
+    "hf-chat:strftime_now" "jinja:undefined")
+  "\"namespace\" is template-protocol's; the rest are this system's.")
 
 (deftest registry-entries
   (flet ((safe (finder name)
@@ -104,13 +142,11 @@
       (dolist (n '("items" "keys" "values" "get"))
         (ok (safe (lambda (n) (tp:find-template-method (make-hash-table) n)) n) n)
         (ok (safe (lambda (n) (tp:find-template-method (tp:template-dict '(:a 1)) n)) n) n)))
-    (testing "the parser's own methods"
-      (ok (safe (lambda (n) (tp:find-template-method (make-instance 'j:jinja-namespace) n))
-                "jinja:set"))
-      (ok (safe (lambda (n) (tp:find-template-method (make-instance 'j:jinja-buffer) n))
-                "jinja:write"))
-      (ok (safe (lambda (n) (tp:find-template-method (make-instance 'j:jinja-buffer) n))
-                "jinja:string")))
+    (testing "transformers' namespace is a template-protocol namespace"
+      (ok (typep (make-instance 'j:hf-chat-namespace) 'tp:template-namespace)))
+    (testing "Jinja's only names: transformers' globals are not registered plain"
+      (dolist (n '("raise_exception" "strftime_now"))
+        (ok (null (tp:find-template-global n)) n)))
     (testing "keyword arguments exist as keywords"
       (dolist (k '("ensure_ascii" "indent" "separators" "sort_keys" "attribute"
                    "reverse" "case_sensitive" "first" "width" "blank" "boolean"

@@ -2,43 +2,49 @@
 ;;; (jinja2 3.1.6, transformers 5.25.1, Python 3.13.18). Do not edit: regenerate.
 
 (:case "range"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ range(3) | list }} {{ range(1, 4) | list }} {{ range(10, 0, -3) | list }}"
  :context (:dict)
  :expected "[0, 1, 2] [1, 2, 3] [10, 7, 4, 1]")
 
 (:case "range-loop"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for i in range(2) %}{{ i }}{% endfor %}"
  :context (:dict)
  :expected "01")
 
 (:case "dict-global"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ dict(a=1, b='x') }} {{ dict(a=1).a }}"
+ :context (:dict)
+ :expected "{'a': 1, 'b': 'x'} 1")
+
+(:case "dict-global-hf-chat"
+ :syntax :hf-chat
  :template "{{ dict(a=1, b='x') }} {{ dict(a=1).a }}"
  :context (:dict)
  :expected "{'a': 1, 'b': 'x'} 1")
 
 (:case "strftime-now"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax :hf-chat
  :template "{{ strftime_now('%Y-%m-%d') }} {{ strftime_now('%d %B %Y') }} {{ strftime_now('%B %d, %Y') }}"
  :context (:dict)
  :expected "2026-07-04 04 July 2026 July 04, 2026")
 
 (:case "strftime-now-more"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax :hf-chat
  :template "{{ strftime_now('%H:%M:%S %a %A %b %y %j %p %I') }}"
  :context (:dict)
  :expected "09:05:03 Sat Saturday Jul 26 185 AM 09")
 
 (:case "raise-exception"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax :hf-chat
  :template "{{ raise_exception('Only user and assistant roles are supported!') }}"
  :context (:dict)
  :error "Only user and assistant roles are supported!")
 
 (:case "raise-exception-concat"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax :hf-chat
  :template "{% for m in messages %}{% if m.role not in ['user', 'assistant'] %}{{ raise_exception('Unexpected role: ' + m.role) }}{% endif %}{% endfor %}"
  :context (:dict ("messages" #((:dict ("role" "system") ("content" "Be brief.")) (:dict ("role" "user") ("content" "Hi")) (:dict ("role" "assistant") ("content" "Hello!")) (:dict ("role" "user") ("content" "Bye")))))
  :error "Unexpected role: system")

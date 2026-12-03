@@ -1,6 +1,6 @@
 (in-package #:template-backend-jinja/tests)
 
-;;; Python value rules (values.lisp) and the :hf-chat helpers.
+;;; Python value rules (values.lisp), namespaces and the :hf-chat helpers.
 
 (deftest jinja-string-rules
   (let ((d (ctx "a" 1 "b" "it's" "c" (vector :null))))
@@ -12,26 +12,42 @@
                    (#() "[]") (,d "{'a': 1, 'b': \"it's\", 'c': [None]}")
                    (#("a\"b" "a'b\"c" "\\") "['a\"b', 'a\\'b\"c', '\\\\']")
                    (,(ctx) "{}")
-                   (,(make-instance 'tp:template-undefined) "")))
+                   (,(make-instance 'tp:template-undefined) "")
+                   (,(tp:make-template-namespace (ctx "a" 1 "b" "x")) "<Namespace {'a': 1, 'b': 'x'}>")))
       (destructuring-bind (value expected) row
         (let ((got (handler-case (j:jinja-string value) (error (c) (list :error (princ-to-string c))))))
           (ok (equal got expected) (format nil "~S → ~S, got ~S" value expected got)))))))
 
-(deftest namespace-and-buffer
+(deftest namespaces
   (dolist (mode +modes+)
     (testing (format nil "~(~A~)" mode)
-      (ok (equal (outcome (lambda ()
-                            (render-in mode "{% set ns = namespace(a=1) %}{% set ns.b = 2 %}{{ ns.a }}{{ ns.b }}[{{ ns.c }}]" nil)))
-                 '(:expected "12[]")))
-      (testing "underscore names are refused, as transformers does"
+      (dolist (syntax '(:jinja :hf-chat))
+        (ok (equal (outcome (lambda ()
+                              (render-in mode "{% set ns = namespace(a=1) %}{% set ns.b = 2 %}{{ ns.a }}{{ ns.b }}[{{ ns.c }}]{{ ns }}"
+                                         nil :syntax syntax)))
+                   '(:expected "12[]<Namespace {'a': 1, 'b': 2}>"))
+            (format nil "~(~A~)" syntax)))
+      (testing "underscore names are refused under :hf-chat, as transformers does"
         (ok (eq (first (outcome (lambda ()
-                                  (render-in mode "{% set ns = namespace() %}{% set ns._x = 1 %}" nil))))
-                :error))))))
+                                  (render-in mode "{% set ns = namespace() %}{% set ns._x = 1 %}" nil
+                                             :syntax :hf-chat))))
+                :error)))
+      (testing "and when the namespace is made"
+        (ok (eq (first (outcome (lambda ()
+                                  (render-in mode "{% set ns = namespace(_x=0) %}" nil
+                                             :syntax :hf-chat))))
+                :error)))
+      (testing "CONTINUE skips the refused assignment"
+        (ok (equal (handler-bind ((tp:template-render-error
+                                    (lambda (c) (declare (ignore c)) (continue))))
+                     (render-in mode "{% set ns = namespace(a=0) %}{% set ns._x = 1 %}{{ ns.a }}" nil
+                                :syntax :hf-chat))
+                   "0"))))))
 
 (deftest strftime-now
   (let ((j:*strftime-now* '(2026 1 5 14 7 9)))
-    (ok (equal (tp:render-string :jinja "{{ strftime_now('%Y-%m-%d %H:%M:%S %d %B %Y %b %a %A %I%p %j') }}" nil
-                                 :env (j:make-jinja-environment))
+    (ok (equal (tp:render-string :hf-chat "{{ strftime_now('%Y-%m-%d %H:%M:%S %d %B %Y %b %a %A %I%p %j') }}" nil
+                                 :env (j:make-hf-chat-environment))
                "2026-01-05 14:07:09 05 January 2026 Jan Mon Monday 02PM 005"))))
 
 (deftest render-chat-template-context

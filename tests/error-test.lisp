@@ -1,6 +1,7 @@
 (in-package #:template-backend-jinja/tests)
 
-;;; Syntax errors (parser.lisp, "Syntax errors") and raise_exception.
+;;; Syntax errors (parser.lisp, "SYNTAX ERRORS"), raise_exception (:hf-chat
+;;; runtime) and Jinja's default Undefined (:shallow).
 
 (defparameter +syntax-errors+
   '(;; source                          line column  what
@@ -25,7 +26,11 @@
     ("\n\n{{ (1 + 2 }}"                 3 11  "unclosed parenthesis")
     ("{% if %}"                         1 7   "expression ends at %}")
     ("{{ x | }}"                        1 8   "filter name missing")
-    ("{% for in xs %}"                  1 8   "for without a target")))
+    ("{% for in xs %}"                  1 8   "for without a target")
+    ("{% for x in xs %}\n {% break %}{% endfor %}" 2 2 "break without loop controls")
+    ("{% for x in xs %}{% continue %}{% endfor %}" 1 18 "continue without loop controls")
+    ("{% for x in xs recursive x %}{% endfor %}" 1 26 "junk after recursive")
+    ("{% call(a w() %}{% endcall %}"    1 11  "unclosed caller parameters")))
 
 (deftest syntax-errors
   (dolist (row +syntax-errors+)
@@ -49,18 +54,39 @@
 (deftest raise-exception
   (dolist (mode +modes+)
     (testing (format nil "~(~A~)" mode)
-      (ok (equal (outcome (lambda () (render-in mode "a{{ raise_exception('Bad role') }}b" nil)))
+      (ok (equal (outcome (lambda () (render-in mode "a{{ raise_exception('Bad role') }}b" nil
+                                                :syntax :hf-chat)))
                  '(:error "Bad role")))
       (ok (equal (outcome (lambda ()
                             (render-in mode "{{ 'x' if ok else raise_exception('no: ' ~ n) }}"
-                                       (ctx "ok" nil "n" 3))))
+                                       (ctx "ok" nil "n" 3) :syntax :hf-chat)))
                  '(:error "no: 3")))
       (ok (equal (outcome (lambda ()
                             (render-in mode "{{ 'x' if ok else raise_exception('no') }}"
-                                       (ctx "ok" t))))
+                                       (ctx "ok" t) :syntax :hf-chat)))
                  '(:expected "x")))
       (testing "CONTINUE skips the :raise op"
         (ok (equal (handler-bind ((tp:template-render-error
                                     (lambda (c) (declare (ignore c)) (continue))))
-                     (render-in mode "a{{ raise_exception('skip') }}b" nil))
+                     (render-in mode "a{{ raise_exception('skip') }}b" nil :syntax :hf-chat))
                    "ab"))))))
+
+(deftest raise-exception-is-not-jinja
+  (ok (signals (tp:compile-template "{{ raise_exception('no') }}" :syntax :jinja
+                                                                   :env (j:make-jinja-environment))
+               'tp:template-forbidden-error)))
+
+(deftest shallow-undefined
+  (dolist (mode +modes+)
+    (dolist (syntax '(:jinja :hf-chat))
+      (testing (format nil "~(~A ~A~)" mode syntax)
+        (flet ((run (source context)
+                 (outcome (lambda () (render-in mode source context :syntax syntax)))))
+          (ok (equal (run "[{{ missing }}]{{ missing is defined }}" nil)
+                     '(:expected "[]False")))
+          (ok (equal (run "[{{ m.nope }}]{{ m.nope is defined }}" (ctx "m" (ctx)))
+                     '(:expected "[]False")))
+          (ok (equal (run "{{ missing.attr }}" nil) '(:undefined-error "missing")))
+          (ok (equal (run "{{ missing['k'] }}" nil) '(:undefined-error "missing")))
+          (ok (equal (run "{{ m.nope.x }}" (ctx "m" (ctx))) '(:undefined-error "nope")))
+          (ok (equal (run "{% for x in missing %}x{% endfor %}ok" nil) '(:expected "ok"))))))))

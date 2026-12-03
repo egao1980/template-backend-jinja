@@ -2,14 +2,14 @@
 ;;; (jinja2 3.1.6, transformers 5.25.1, Python 3.13.18). Do not edit: regenerate.
 
 (:case "unknown-tag"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "line1
 {% frobnicate %}"
  :context (:dict)
  :syntax-error 2)
 
 (:case "stray-endif"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "a
 b
 {% endif %}"
@@ -17,21 +17,21 @@ b
  :syntax-error 3)
 
 (:case "stray-endfor"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% if x %}
 {% endfor %}"
  :context (:dict)
  :syntax-error 2)
 
 (:case "bad-expression"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "ok
 {{ 1 + }}"
  :context (:dict)
  :syntax-error 2)
 
 (:case "unclosed-paren"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "
 
 {{ (1 + 2 }}"
@@ -39,14 +39,21 @@ b
  :syntax-error 3)
 
 (:case "stray-else"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "x
 {% else %}"
  :context (:dict)
  :syntax-error 2)
 
 (:case "bad-token"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ a $ b }}"
  :context (:dict)
  :syntax-error 1)
+
+(:case "break-without-loop-controls"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for x in xs %}
+{% break %}{% endfor %}"
+ :context (:dict)
+ :syntax-error 2)

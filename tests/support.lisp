@@ -26,8 +26,6 @@
 
 (defun s (x) `(:filter "string" ,x))
 (defun v (name) `(:var ,name))
-(defun stmt (x) `(:let (("" ,x))))
-(defun buf (n) (format nil "jinja:buf:~D" n))
 
 ;;; ---- data ----
 
@@ -69,7 +67,8 @@ table in order, #(...) a vector, :true T, :false NIL, :null :null."
       (subseq out 0 (read-sequence out in)))))
 
 (defun corpus-syntax (option)
-  ":hf-chat, or a plist of JINJA-SYNTAX initargs → a syntax designator."
+  ":hf-chat, or a plist of JINJA-SYNTAX initargs (Jinja's runtime) → a
+syntax designator."
   (if (keywordp option)
       option
       (apply #'make-instance 'j:jinja-syntax option)))
@@ -81,21 +80,31 @@ table in order, #(...) a vector, :true T, :false NIL, :null :null."
 
 (defparameter +modes+ '(:compile :interpret))
 
+(defun hf-chat-p (syntax)
+  (or (eq syntax :hf-chat) (typep syntax 'j:hf-chat-syntax)))
+
 (defun render-in (mode source context &key (syntax :jinja))
-  "Render SOURCE over CONTEXT in compile MODE with a fresh Jinja environment."
+  "Render SOURCE over CONTEXT in compile MODE with a fresh environment of
+SYNTAX's kind (MAKE-HF-CHAT-ENVIRONMENT or MAKE-JINJA-ENVIRONMENT)."
   (let ((tp:*template-compile-mode* mode)
         (j:*strftime-now* +fixed-now+))
     (tp:render-template
      (tp:compile-template source :syntax syntax
-                                 :env (j:make-jinja-environment :cache nil))
+                                 :env (if (hf-chat-p syntax)
+                                          (j:make-hf-chat-environment :cache nil)
+                                          (j:make-jinja-environment :cache nil)))
      context)))
 
 (defun outcome (thunk)
   "Run THUNK: (:expected string), (:error message) for a render error,
-(:syntax-error line column) for a syntax error, or (:other condition)."
+(:syntax-error line column) for a syntax error, (:undefined-error name) for
+an access into an undefined value (NAME the name it stands for), or
+(:other condition)."
   (handler-case (list :expected (funcall thunk))
     (tp:template-syntax-error (c)
       (list :syntax-error (tp:template-error-line c) (tp:template-error-column c)))
+    (tp:template-undefined-error (c)
+      (list :undefined-error (tp:template-error-variable c)))
     (tp:template-render-error (c)
       (list :error (tp:template-error-message c)))
     (error (c) (list :other (princ-to-string c)))))

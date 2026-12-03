@@ -2,26 +2,26 @@
 ;;; (jinja2 3.1.6, transformers 5.25.1, Python 3.13.18). Do not edit: regenerate.
 
 (:case "plain-text"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "Hello, world!"
  :context (:dict)
  :expected "Hello, world!")
 
 (:case "empty"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template ""
  :context (:dict)
  :expected "")
 
 (:case "trailing-newline-dropped"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "a
 "
  :context (:dict)
  :expected "a")
 
 (:case "trailing-newlines-one-dropped"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "a
 
 "
@@ -30,7 +30,7 @@
 ")
 
 (:case "trailing-newline-kept"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline t)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline t :loop-controls nil)
  :template "a
 "
  :context (:dict)
@@ -38,7 +38,7 @@
 ")
 
 (:case "crlf-normalized"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "a
 b
 {{ x }}c"
@@ -49,27 +49,27 @@ b
 c")
 
 (:case "value-adjacent-text"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "<{{ x }}>"
  :context (:dict ("x" "v"))
  :expected "<v>")
 
 (:case "strip-left-value"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "a  
   {{- x }}"
  :context (:dict ("x" "v"))
  :expected "av")
 
 (:case "strip-right-value"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ x -}}  
   b"
  :context (:dict ("x" "v"))
  :expected "vb")
 
 (:case "strip-both-block"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "a 
 {%- if true -%}
  b 
@@ -79,19 +79,19 @@ c")
  :expected "abc")
 
 (:case "strip-comment"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "a  {#- note -#}  b"
  :context (:dict)
  :expected "ab")
 
 (:case "comment-removed"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "a{# note #}b"
  :context (:dict)
  :expected "ab")
 
 (:case "comment-multiline"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "a{# one
 two #}b
 c"
@@ -100,7 +100,7 @@ c"
 c")
 
 (:case "block-newlines-default"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% if true %}
 yes
 {% endif %}
@@ -112,7 +112,7 @@ yes
 end")
 
 (:case "trim-blocks"
- :syntax (:trim-blocks t :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks t :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% if true %}
 yes
 {% endif %}
@@ -122,7 +122,7 @@ end"
 end")
 
 (:case "trim-blocks-not-values"
- :syntax (:trim-blocks t :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks t :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ x }}
 next"
  :context (:dict ("x" 1))
@@ -130,14 +130,14 @@ next"
 next")
 
 (:case "trim-blocks-comment"
- :syntax (:trim-blocks t :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks t :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{# c #}
 next"
  :context (:dict)
  :expected "next")
 
 (:case "lstrip-blocks"
- :syntax (:trim-blocks nil :lstrip-blocks t :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks t :keep-trailing-newline nil :loop-controls nil)
  :template "  {% if true %}
   yes
   {% endif %}
@@ -149,25 +149,25 @@ end"
 end")
 
 (:case "lstrip-blocks-tabs"
- :syntax (:trim-blocks nil :lstrip-blocks t :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks t :keep-trailing-newline nil :loop-controls nil)
  :template "	 {% if true %}x{% endif %}"
  :context (:dict)
  :expected "x")
 
 (:case "lstrip-not-after-text"
- :syntax (:trim-blocks nil :lstrip-blocks t :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks t :keep-trailing-newline nil :loop-controls nil)
  :template "a  {% if true %}x{% endif %}"
  :context (:dict)
  :expected "a  x")
 
 (:case "lstrip-comment"
- :syntax (:trim-blocks nil :lstrip-blocks t :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks t :keep-trailing-newline nil :loop-controls nil)
  :template "  {# c #}x"
  :context (:dict)
  :expected "x")
 
 (:case "trim-and-lstrip"
- :syntax (:trim-blocks t :lstrip-blocks t :keep-trailing-newline nil)
+ :syntax (:trim-blocks t :lstrip-blocks t :keep-trailing-newline nil :loop-controls nil)
  :template "<ul>
   {% for i in xs %}
   <li>{{ i }}</li>
@@ -180,13 +180,13 @@ end")
 </ul>")
 
 (:case "plus-disables-lstrip"
- :syntax (:trim-blocks nil :lstrip-blocks t :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks t :keep-trailing-newline nil :loop-controls nil)
  :template "  {%+ if true %}x{% endif %}"
  :context (:dict)
  :expected "  x")
 
 (:case "plus-disables-trim"
- :syntax (:trim-blocks t :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks t :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% if true +%}
 x{% endif %}"
  :context (:dict)
@@ -194,7 +194,7 @@ x{% endif %}"
 x")
 
 (:case "minus-beats-trim"
- :syntax (:trim-blocks t :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks t :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% if true -%}
 
   x{% endif %}"
@@ -202,7 +202,7 @@ x")
  :expected "x")
 
 (:case "hf-chat-style"
- :syntax (:trim-blocks t :lstrip-blocks t :keep-trailing-newline nil)
+ :syntax (:trim-blocks t :lstrip-blocks t :keep-trailing-newline nil :loop-controls nil)
  :template "{%- for m in messages %}
 {{- m.role }}: {{ m.content }}
 {% endfor %}"
@@ -214,25 +214,25 @@ user: Bye
 ")
 
 (:case "raw-block"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% raw %}{{ not }} {% evaluated %}{% endraw %}"
  :context (:dict)
  :expected "{{ not }} {% evaluated %}")
 
 (:case "raw-block-strip"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "a {%- raw -%} {{ x }} {%- endraw -%} b"
  :context (:dict)
  :expected "a{{ x }}b")
 
 (:case "unicode-text"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "Привет, {{ who }} — 世界 ✓"
  :context (:dict ("who" "мир"))
  :expected "Привет, мир — 世界 ✓")
 
 (:case "braces-in-text"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{ not a tag } {x}"
  :context (:dict)
  :expected "{ not a tag } {x}")

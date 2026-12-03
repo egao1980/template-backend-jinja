@@ -2,73 +2,73 @@
 ;;; (jinja2 3.1.6, transformers 5.25.1, Python 3.13.18). Do not edit: regenerate.
 
 (:case "defined"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ x is defined }} {{ y is defined }} {{ y is undefined }} {{ m.k is defined }} {{ m.z is not defined }}"
  :context (:dict ("x" :null) ("m" (:dict ("k" 1))))
  :expected "True False True True True")
 
 (:case "none"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ x is none }} {{ y is none }} {{ z is not none }}"
  :context (:dict ("x" :null) ("y" 0) ("z" ""))
  :expected "True False True")
 
 (:case "string"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ 'a' is string }} {{ 1 is string }} {{ x is string }} {{ xs is not string }}"
  :context (:dict ("x" "s") ("xs" #("s")))
  :expected "True False True True")
 
 (:case "number-integer-float"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ 1 is number }} {{ 1.5 is number }} {{ 1 is integer }} {{ 1.5 is integer }} {{ 1.5 is float }} {{ true is number }} {{ 'a' is number }}"
  :context (:dict)
  :expected "True True True False True True False")
 
 (:case "boolean-true-false"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ true is boolean }} {{ 1 is boolean }} {{ true is true }} {{ 1 is true }} {{ false is false }} {{ none is false }}"
  :context (:dict)
  :expected "True False True False True False")
 
 (:case "mapping-sequence-iterable"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ d is mapping }} {{ xs is mapping }} {{ xs is sequence }} {{ 'a' is sequence }} {{ d is sequence }} {{ xs is iterable }} {{ 1 is iterable }} {{ 'a' is iterable }}"
  :context (:dict ("d" (:dict ("a" 1))) ("xs" #(1)))
  :expected "True False True True True True False True")
 
 (:case "odd-even-divisible"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ 3 is odd }} {{ 3 is even }} {{ 9 is divisibleby 3 }} {{ 9 is divisibleby(2) }}"
  :context (:dict)
  :expected "True False True False")
 
 (:case "comparison-tests"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ 1 is eq 1 }} {{ 1 is equalto 2 }} {{ 1 is ne 2 }} {{ 1 is lt 2 }} {{ 1 is le 1 }} {{ 2 is gt 1 }} {{ 2 is ge 3 }}"
  :context (:dict)
  :expected "True False True True True True False")
 
 (:case "in-test"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ 2 is in [1, 2] }} {{ 'x' is in 'abc' }}"
  :context (:dict)
  :expected "True False")
 
 (:case "lower-upper-tests"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ 'abc' is lower }} {{ 'Abc' is lower }} {{ 'ABC' is upper }}"
  :context (:dict)
  :expected "True False True")
 
 (:case "sameas"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ none is sameas none }} {{ true is sameas true }} {{ 1 is sameas true }}"
  :context (:dict)
  :expected "True True False")
 
 (:case "test-in-condition"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for m in messages %}{% if m.content is string and m.role is not none %}{{ loop.index }}{% endif %}{% endfor %}"
  :context (:dict ("messages" #((:dict ("role" "system") ("content" "Be brief.")) (:dict ("role" "user") ("content" "Hi")) (:dict ("role" "assistant") ("content" "Hello!")) (:dict ("role" "user") ("content" "Bye")))))
  :expected "1234")

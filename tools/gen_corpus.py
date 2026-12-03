@@ -7,15 +7,16 @@ Run once, by hand; the Lisp tests never run Python:
     uv run ... python -I tools/gen_corpus.py chat      # tests/corpus/chat/<model>/
     uv run ... python -I tools/gen_corpus.py gated DIR # Llama / Gemma into DIR (never committed)
 
-Run from the checkout root. The `jinja` corpus renders each case with Jinja 3.1
-in the environment transformers uses for chat templates (an
-ImmutableSandboxedEnvironment with loopcontrols and transformers' tojson,
-raise_exception, strftime_now, dict and namespace), with the case's own
-trim_blocks / lstrip_blocks / keep_trailing_newline. Cases of syntax `hf-chat`
-render through transformers' own compile function, so they also get its
-`{% generation %}` tag. The `chat` corpus renders real chat templates through
-transformers' render_jinja_template, the function apply_chat_template calls.
-strftime_now reads a fixed clock: 2026-07-04 09:05:03.
+Run from the checkout root. The `jinja` corpus renders each case with plain
+Jinja 3.1 (a SandboxedEnvironment with Jinja's defaults: its own tojson and
+globals, Undefined) and the case's own trim_blocks / lstrip_blocks /
+keep_trailing_newline / loopcontrols. Cases of syntax `hf-chat` render through
+transformers' own compile function, so they get transformers' environment:
+trim and lstrip on, loopcontrols, the `{% generation %}` tag, its tojson,
+raise_exception, strftime_now and namespace. The `chat` corpus renders real
+chat templates through transformers' render_jinja_template, the function
+apply_chat_template calls. strftime_now reads a fixed clock: 2026-07-04
+09:05:03.
 
 Output format (read by tests/support.lisp): Lisp forms, one per case. Values:
 dict (:dict (KEY VALUE)...), list #(...), True :true, False :false,
@@ -26,6 +27,7 @@ import datetime as _dt
 import json
 import os
 import platform
+import re
 import sys
 
 import jinja2
@@ -97,22 +99,20 @@ def hf_env():
     return c._cached_compile_jinja_template("x").environment
 
 
-def jinja_env(trim, lstrip, keep):
-    hf = hf_env()
-    env = jinja2.sandbox.ImmutableSandboxedEnvironment(
+def jinja_env(trim, lstrip, keep, loopcontrols):
+    """Plain Jinja: its defaults, in its sandbox (the :untrusted profile)."""
+    return jinja2.sandbox.SandboxedEnvironment(
         trim_blocks=trim, lstrip_blocks=lstrip, keep_trailing_newline=keep,
-        extensions=[jinja2.ext.loopcontrols])
-    env.filters["tojson"] = hf.filters["tojson"]
-    for name in ("raise_exception", "strftime_now", "dict", "namespace"):
-        env.globals[name] = hf.globals[name]
-    return env
+        extensions=[jinja2.ext.loopcontrols] if loopcontrols else [])
 
 
 # ---------------------------------------------------------------- jinja corpus
 #
-# (name, template, context, options). Options: trim, lstrip, keep (Jinja's
-# trim_blocks, lstrip_blocks, keep_trailing_newline; default False), or
-# syntax="hf-chat" (transformers' environment: trim and lstrip on).
+# (name, template, context, options). Options: trim, lstrip, keep, loop
+# (Jinja's trim_blocks, lstrip_blocks, keep_trailing_newline, the loopcontrols
+# extension; default False), or syntax="hf-chat" (transformers' environment).
+
+TREE = [{"v": 1, "c": [{"v": 2, "c": [{"v": 3}]}, {"v": 3}]}, {"v": 4}]
 
 MSGS = [{"role": "system", "content": "Be brief."},
         {"role": "user", "content": "Hi"},
@@ -183,6 +183,11 @@ group("expressions")([
     ("nested-lookup", "{{ messages[1]['content'] }} {{ messages[0].role }}", {"messages": MSGS}, {}),
     ("negative-index", "{{ xs[-1] }}", {"xs": [1, 2, 3]}, {}),
     ("missing-key-undefined", "[{{ m.nope }}]", {"m": {}}, {}),
+    ("undefined-attribute-errors", "{{ missing.attr }}", {}, {}),
+    ("undefined-item-errors", "{{ missing['k'] }}", {}, {}),
+    ("missing-key-attribute-errors", "{{ m.nope.x }}", {"m": {}}, {}),
+    ("undefined-attribute-errors-hf-chat", "{{ messages[0].nope.x }}", {"messages": MSGS}, {"syntax": "hf-chat"}),
+    ("undefined-iterates-empty", "{% for i in missing %}x{% endfor %}ok", {}, {}),
     ("slice-tail", "{{ xs[1:] }}", {"xs": [1, 2, 3]}, {}),
     ("slice-head", "{{ xs[:2] }}", {"xs": [1, 2, 3]}, {}),
     ("slice-reverse", "{{ xs[::-1] }}", {"xs": [1, 2, 3]}, {}),
@@ -231,8 +236,15 @@ group("statements")([
     ("loop-nested", "{% for a in [1, 2] %}{% for b in 'xy' %}{{ loop.index }}{{ b }}{% endfor %}{{ loop.index }};{% endfor %}", {}, {}),
     ("for-filter", "{% for x in range(10) if x is odd %}{{ x }}{% endfor %}", {}, {}),
     ("for-filter-loop-index", "{% for x in xs if x %}{{ loop.index }}:{{ x }} {% endfor %}", {"xs": [0, "a", "", "b"]}, {}),
-    ("break", "{% for x in range(10) %}{% if x == 3 %}{% break %}{% endif %}{{ x }}{% endfor %}", {}, {}),
-    ("continue", "{% for x in range(5) %}{% if x is even %}{% continue %}{% endif %}{{ x }}{% endfor %}", {}, {}),
+    ("break", "{% for x in range(10) %}{% if x == 3 %}{% break %}{% endif %}{{ x }}{% endfor %}", {}, {"loop": True}),
+    ("continue", "{% for x in range(5) %}{% if x is even %}{% continue %}{% endif %}{{ x }}{% endfor %}", {}, {"loop": True}),
+    ("break-hf-chat", "{% for x in range(10) %}{% if x == 3 %}{% break %}{% endif %}{{ x }}{% endfor %}", {}, {"syntax": "hf-chat"}),
+    ("for-recursive", "{% for n in tree recursive %}{{ n.v }}{% if n.c %}[{{ loop(n.c) }}]{% endif %}{% endfor %}", {"tree": TREE}, {}),
+    ("for-recursive-depth", "{% for n in tree recursive %}{{ loop.depth }}{{ loop.depth0 }}{{ loop.index }}{% if n.c %}({{ loop(n.c) }}){% endif %} {% endfor %}", {"tree": TREE}, {}),
+    ("for-recursive-scope", "{% set x = 'o' %}{% for n in tree recursive %}{{ x }}{% set x = n.v %}{{ x }}{% if n.c %}({{ loop(n.c) }}){% endif %}{% endfor %}{{ x }}", {"tree": TREE}, {}),
+    ("for-recursive-filter", "{% for n in tree if n.v != 3 recursive %}{{ n.v }}{% if n.c %}[{{ loop(n.c) | trim }}]{% endif %}{% endfor %}", {"tree": TREE}, {}),
+    ("for-recursive-in-set", "{% for n in tree recursive %}{% set inner %}{{ loop(n.c) if n.c }}{% endset %}<{{ n.v }}{{ inner }}>{% endfor %}", {"tree": TREE}, {}),
+    ("loop-depth-plain", "{% for x in [1] %}{% for y in [2] %}{{ loop.depth }}{{ loop.depth0 }}{% endfor %}{% endfor %}", {}, {}),
     ("set-simple", "{% set x = 'v' %}{{ x }}", {}, {}),
     ("set-shadows-context", "{{ x }}{% set x = 2 %}{{ x }}", {"x": 1}, {}),
     ("set-expression", "{% set n = xs | length %}{{ n * 2 }}", {"xs": [1, 2]}, {}),
@@ -242,17 +254,24 @@ group("statements")([
     ("set-in-elif", "{% if a %}{% set x = 1 %}{% elif b %}{% set x = 2 %}{% endif %}{{ x }}", {"a": False, "b": True}, {}),
     ("set-in-nested-if", "{% if a %}{% if b %}{% set x = 'ab' %}{% endif %}{% endif %}{{ x }}", {"a": True, "b": True}, {}),
     ("set-in-for-scoped", "{% set x = 'out' %}{% for i in [1] %}{% set x = 'in' %}{{ x }}{% endfor %}{{ x }}", {}, {}),
+    ("set-in-for-reads-outer-first", "{% set x = 'out' %}{% for i in [1, 2] %}{{ x }}{% set x = i %}{{ x }}{% endfor %}{{ x }}", {}, {}),
+    ("set-in-for-not-carried", "{% for i in [1, 2] %}[{{ y }}]{% set y = i %}{% endfor %}[{{ y }}]", {}, {}),
+    ("set-in-if-in-for-scoped", "{% if true %}{% set x = 1 %}{% endif %}{% for i in [1] %}{% if true %}{% set x = 2 %}{% endif %}{{ x }}{% endfor %}{{ x }}", {}, {}),
+    ("set-replaces-in-frame", "{% set x = 1 %}{% set x = x + 1 %}{{ x }}", {}, {}),
     ("set-in-if-in-for", "{% for i in [1, 2] %}{% if i == 2 %}{% set y = i %}{% endif %}[{{ y }}]{% endfor %}", {}, {}),
     ("set-system-message", "{% if messages[0].role == 'system' %}{% set sys = messages[0].content %}{% set rest = messages[1:] %}{% else %}{% set rest = messages %}{% endif %}{{ sys }}|{% for m in rest %}{{ m.role }} {% endfor %}", {"messages": MSGS}, {}),
     ("set-block", "{% set x %}a{{ 1 + 1 }}b{% endset %}[{{ x }}]", {}, {}),
     ("set-block-loop", "{% set x %}{% for i in range(3) %}{{ i }}{% endfor %}{% endset %}{{ x | length }}:{{ x }}", {}, {}),
     ("set-block-filter", "{% set x | upper %}abc{% endset %}{{ x }}", {}, {}),
     ("set-block-nested", "{% set a %}<{% set b %}in{% endset %}{{ b }}>{% endset %}{{ a }}", {}, {}),
+    ("set-block-filter-chain", "{% set x | replace('a', 'b') | upper %}aa{% endset %}{{ x }}", {}, {}),
+    ("set-block-scoped", "{% set a %}{% set z = 1 %}{{ z }}{% endset %}{{ a }}[{{ z }}]", {}, {}),
     ("namespace", "{% set ns = namespace(found=false) %}{% for x in [1, 2, 3] %}{% if x == 2 %}{% set ns.found = true %}{% endif %}{% endfor %}{{ ns.found }}", {}, {}),
     ("namespace-counter", "{% set ns = namespace(n=0) %}{% for x in 'abc' %}{% set ns.n = ns.n + 1 %}{% endfor %}{{ ns.n }}", {}, {}),
     ("namespace-accumulate", "{% set ns = namespace(s='', last=none) %}{% for m in messages %}{% set ns.s = ns.s ~ m.role[0] %}{% set ns.last = loop.index0 %}{% endfor %}{{ ns.s }} {{ ns.last }}", {"messages": MSGS}, {}),
     ("namespace-new-attr", "{% set ns = namespace() %}{% set ns.x = 'late' %}{{ ns.x }}", {}, {}),
     ("namespace-dict-arg", "{% set ns = namespace({'a': 1}, b=2) %}{{ ns.a }}{{ ns.b }}", {}, {}),
+    ("namespace-hf-chat", "{% set ns = namespace(n=0) %}{% for x in 'ab' %}{% set ns.n = ns.n + 1 %}{% endfor %}{{ ns.n }} {{ ns }}", {}, {"syntax": "hf-chat"}),
     ("macro-simple", "{% macro hi(name) %}Hi {{ name }}!{% endmacro %}{{ hi('Bob') }}", {}, {}),
     ("macro-defaults", "{% macro f(a, b='B', c=1 + 1) %}{{ a }}{{ b }}{{ c }}{% endmacro %}{{ f(1) }} {{ f(1, 2) }} {{ f(1, c=3) }}", {}, {}),
     ("macro-kwargs", "{% macro f(a, b) %}{{ a }}-{{ b }}{% endmacro %}{{ f(b='y', a='x') }}", {}, {}),
@@ -262,12 +281,20 @@ group("statements")([
     ("macro-method-on-result", "{% macro f() %}text/nothink{% endmacro %}{{ f().endswith('/nothink') }}", {}, {}),
     ("macro-recursive", "{% macro count(n) %}{{ n }}{% if n > 0 %},{{ count(n - 1) }}{% endif %}{% endmacro %}{{ count(3) }}", {}, {}),
     ("macro-calls-macro", "{% macro a() %}A{% endmacro %}{% macro b() %}[{{ a() }}]{% endmacro %}{{ b() }}", {}, {}),
+    ("macro-short-circuit", "{% macro f(x) %}<{{ x }}>{% endmacro %}{{ false and f(1) }}|{{ true or f(2) }}|{{ f(3) if false else 'n' }}|{{ f(4) if true }}", {}, {}),
+    ("macro-sees-top-level-set", "{% set x = 1 %}{% macro f() %}{{ x }}{% endmacro %}{% set x = 2 %}{{ f() }}", {}, {}),
+    ("macro-sees-set-in-if", "{% macro f() %}{{ x }}{% endmacro %}{% if true %}{% set x = 3 %}{% endif %}{{ f() }}", {}, {}),
+    ("macro-not-loop-locals", "{% macro f() %}[{{ i }}]{% endmacro %}{% for i in [1] %}{{ f() }}{% endfor %}", {}, {}),
+    ("macro-set-scoped", "{% macro f() %}{% set z = 1 %}{{ z }}{% endmacro %}{{ f() }}[{{ z }}]", {}, {}),
     ("call-block", "{% macro wrap(tag) %}<{{ tag }}>{{ caller() }}</{{ tag }}>{% endmacro %}{% call wrap('b') %}bold {{ x }}{% endcall %}", {"x": 1}, {}),
     ("call-block-twice", "{% macro twice() %}{{ caller() }}{{ caller() }}{% endmacro %}{% call twice() %}ab{% endcall %}", {}, {}),
-    ("raise-in-if", "{% if x %}{{ raise_exception('x is set') }}{% endif %}ok", {"x": False}, {}),
-    ("raise", "{% if x %}{{ raise_exception('x is set: ' ~ x) }}{% endif %}ok", {"x": 5}, {}),
-    ("raise-in-expression", "{{ 'fine' if ok else raise_exception('not ok') }}", {"ok": False}, {}),
+    ("call-block-params", "{% macro w() %}{{ caller(1, 2) }}|{{ caller(3) | trim }}{% endmacro %}{% call(a, b=5, c=9) w() %} {{ a }}{{ b }}{{ c }} {% endcall %}", {}, {}),
+    ("call-block-sees-locals", "{% macro w() %}{{ caller() }}{% endmacro %}{% for i in [7] %}{% call w() %}{{ i }}{% set q = 1 %}{% endcall %}{% endfor %}[{{ q }}]", {}, {}),
+    ("raise-in-if", "{% if x %}{{ raise_exception('x is set') }}{% endif %}ok", {"x": False}, {"syntax": "hf-chat"}),
+    ("raise", "{% if x %}{{ raise_exception('x is set: ' ~ x) }}{% endif %}ok", {"x": 5}, {"syntax": "hf-chat"}),
+    ("raise-in-expression", "{{ 'fine' if ok else raise_exception('not ok') }}", {"ok": False}, {"syntax": "hf-chat"}),
     ("generation-tag", "{% for m in messages %}{% if m.role == 'assistant' %}{% generation %}{{ m.content }}{% endgeneration %}{% else %}{{ m.content }}{% endif %}|{% endfor %}", {"messages": MSGS}, {"syntax": "hf-chat"}),
+    ("generation-scope", "{% set x = 'o' %}{% generation %}{% set x = 'g' %}{{ x }}{% endgeneration %}{{ x }}", {}, {"syntax": "hf-chat"}),
     ("hf-chat-trims", "{% for m in messages %}\n  {% if loop.first %}\n[{{ m.role }}]\n  {% endif %}\n{% endfor %}", {"messages": MSGS}, {"syntax": "hf-chat"}),
 ])
 
@@ -300,12 +327,15 @@ group("filters")([
     ("string-of-dict-context", "{{ tool | string }}", {"tool": {"name": "f", "parameters": {"type": "object", "required": ["a"]}, "strict": False, "x": 1.0}}, {}),
     ("sum", "{{ [1, 2, 3] | sum }} {{ [1.5, 1] | sum }} {{ users | sum(attribute='n') }} {{ [1] | sum(start=10) }}", {"users": [{"n": 1}, {"n": 2}]}, {}),
     ("title", "{{ 'hello wORLD-x' | title }}", {}, {}),
-    ("tojson-scalars", "{{ 1 | tojson }} {{ 1.5 | tojson }} {{ 'a\"b' | tojson }} {{ none | tojson }} {{ true | tojson }} {{ false | tojson }}", {}, {}),
-    ("tojson-containers", "{{ [1, 'a', none] | tojson }} {{ {'b': 1, 'a': [true]} | tojson }}", {}, {}),
-    ("tojson-context-order", "{{ tools | tojson }}", {"tools": [{"type": "function", "function": {"name": "get_weather", "description": "Get the weather", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]}, {}),
-    ("tojson-unicode", "{{ s | tojson }} {{ s | tojson(ensure_ascii=true) }}", {"s": "é世 <&> '\n\t\u0001"}, {}),
-    ("tojson-indent", "{{ d | tojson(indent=2) }}|{{ d | tojson(indent=4) }}|{{ [] | tojson(indent=2) }}|{{ {} | tojson(indent=2) }}", {"d": {"a": [1, {"b": None}], "c": {}}}, {}),
-    ("tojson-separators-sort", "{{ d | tojson(separators=(',', ':')) }} {{ d | tojson(sort_keys=true) }}", {"d": {"b": 1, "a": [1, 2]}}, {}),
+    ("tojson-scalars", "{{ 1 | tojson }} {{ 1.5 | tojson }} {{ 'a\"b' | tojson }} {{ none | tojson }} {{ true | tojson }} {{ false | tojson }}", {}, {"syntax": "hf-chat"}),
+    ("tojson-containers", "{{ [1, 'a', none] | tojson }} {{ {'b': 1, 'a': [true]} | tojson }}", {}, {"syntax": "hf-chat"}),
+    ("tojson-context-order", "{{ tools | tojson }}", {"tools": [{"type": "function", "function": {"name": "get_weather", "description": "Get the weather", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]}, {"syntax": "hf-chat"}),
+    ("tojson-unicode", "{{ s | tojson }} {{ s | tojson(ensure_ascii=true) }}", {"s": "é世 <&> '\n\t\u0001"}, {"syntax": "hf-chat"}),
+    ("tojson-indent", "{{ d | tojson(indent=2) }}|{{ d | tojson(indent=4) }}|{{ [] | tojson(indent=2) }}|{{ {} | tojson(indent=2) }}", {"d": {"a": [1, {"b": None}], "c": {}}}, {"syntax": "hf-chat"}),
+    ("tojson-separators-sort", "{{ d | tojson(separators=(',', ':')) }} {{ d | tojson(sort_keys=true) }}", {"d": {"b": 1, "a": [1, 2]}}, {"syntax": "hf-chat"}),
+    ("jinja-tojson", "{{ 1 | tojson }} {{ 1.5 | tojson }} {{ none | tojson }} {{ true | tojson }} {{ {'b': 1, 'a': [true, 'x']} | tojson }} {{ s | tojson }}", {"s": "é世 <&> 'q' \"d\"\n"}, {}),
+    ("jinja-tojson-context-sorted", "{{ tools | tojson }}", {"tools": [{"type": "function", "function": {"name": "f", "parameters": {"type": "object", "required": ["a"]}}}]}, {}),
+    ("jinja-tojson-indent", "{{ d | tojson(indent=2) }}|{{ [] | tojson(indent=2) }}", {"d": {"b": [1, {"c": None}], "a": {}}}, {}),
     ("trim", "[{{ '  a b \n' | trim }}] [{{ 'xxaxx' | trim('x') }}]", {}, {}),
     ("unique", "{{ [1, 2, 1, 3, 2] | unique | list }} {{ ['a', 'A', 'b'] | unique | list }}", {}, {}),
     ("wordcount", "{{ 'one two  three' | wordcount }}", {}, {}),
@@ -350,10 +380,11 @@ group("globals")([
     ("range", "{{ range(3) | list }} {{ range(1, 4) | list }} {{ range(10, 0, -3) | list }}", {}, {}),
     ("range-loop", "{% for i in range(2) %}{{ i }}{% endfor %}", {}, {}),
     ("dict-global", "{{ dict(a=1, b='x') }} {{ dict(a=1).a }}", {}, {}),
-    ("strftime-now", "{{ strftime_now('%Y-%m-%d') }} {{ strftime_now('%d %B %Y') }} {{ strftime_now('%B %d, %Y') }}", {}, {}),
-    ("strftime-now-more", "{{ strftime_now('%H:%M:%S %a %A %b %y %j %p %I') }}", {}, {}),
-    ("raise-exception", "{{ raise_exception('Only user and assistant roles are supported!') }}", {}, {}),
-    ("raise-exception-concat", "{% for m in messages %}{% if m.role not in ['user', 'assistant'] %}{{ raise_exception('Unexpected role: ' + m.role) }}{% endif %}{% endfor %}", {"messages": MSGS}, {}),
+    ("dict-global-hf-chat", "{{ dict(a=1, b='x') }} {{ dict(a=1).a }}", {}, {"syntax": "hf-chat"}),
+    ("strftime-now", "{{ strftime_now('%Y-%m-%d') }} {{ strftime_now('%d %B %Y') }} {{ strftime_now('%B %d, %Y') }}", {}, {"syntax": "hf-chat"}),
+    ("strftime-now-more", "{{ strftime_now('%H:%M:%S %a %A %b %y %j %p %I') }}", {}, {"syntax": "hf-chat"}),
+    ("raise-exception", "{{ raise_exception('Only user and assistant roles are supported!') }}", {}, {"syntax": "hf-chat"}),
+    ("raise-exception-concat", "{% for m in messages %}{% if m.role not in ['user', 'assistant'] %}{{ raise_exception('Unexpected role: ' + m.role) }}{% endif %}{% endfor %}", {"messages": MSGS}, {"syntax": "hf-chat"}),
 ])
 
 group("syntax-errors")([
@@ -364,28 +395,39 @@ group("syntax-errors")([
     ("unclosed-paren", "\n\n{{ (1 + 2 }}", {}, {}),
     ("stray-else", "x\n{% else %}", {}, {}),
     ("bad-token", "{{ a $ b }}", {}, {}),
+    ("break-without-loop-controls", "{% for x in xs %}\n{% break %}{% endfor %}", {}, {}),
 ])
 
 
 def options_sexp(o):
     if o.get("syntax") == "hf-chat":
         return ":hf-chat"
-    return "(:trim-blocks {} :lstrip-blocks {} :keep-trailing-newline {})".format(
+    return "(:trim-blocks {} :lstrip-blocks {} :keep-trailing-newline {} :loop-controls {})".format(
         "t" if o.get("trim") else "nil", "t" if o.get("lstrip") else "nil",
-        "t" if o.get("keep") else "nil")
+        "t" if o.get("keep") else "nil", "t" if o.get("loop") else "nil")
+
+
+def undefined_name(message):
+    """The name an UndefinedError is about: the last quoted word of
+    "'x' is undefined" / "'dict object' has no attribute 'x'"."""
+    return re.findall(r"'([^']*)'", message)[-1]
 
 
 def render_case(template, context, o):
-    """(kind, value): ('expected', str), ('error', message) or ('syntax-error', line)."""
+    """(kind, value): ('expected', str), ('error', message),
+    ('undefined-error', name) or ('syntax-error', line)."""
     try:
         if o.get("syntax") == "hf-chat":
             t = chat_utils()._cached_compile_jinja_template(template)
         else:
-            t = jinja_env(o.get("trim", False), o.get("lstrip", False), o.get("keep", False)).from_string(template)
+            t = jinja_env(o.get("trim", False), o.get("lstrip", False), o.get("keep", False),
+                          o.get("loop", False)).from_string(template)
     except jinja2.TemplateSyntaxError as e:
         return "syntax-error", e.lineno
     try:
         return "expected", t.render(**context)
+    except jinja2.UndefinedError as e:
+        return "undefined-error", undefined_name(e.message)
     except jinja2.TemplateError as e:
         if type(e) is not jinja2.TemplateError:
             raise

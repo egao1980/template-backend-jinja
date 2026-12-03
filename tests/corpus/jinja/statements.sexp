@@ -2,325 +2,451 @@
 ;;; (jinja2 3.1.6, transformers 5.25.1, Python 3.13.18). Do not edit: regenerate.
 
 (:case "if-true"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% if x %}yes{% endif %}"
  :context (:dict ("x" 1))
  :expected "yes")
 
 (:case "if-false"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "[{% if x %}yes{% endif %}]"
  :context (:dict ("x" 0))
  :expected "[]")
 
 (:case "if-else"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% if x %}yes{% else %}no{% endif %}"
  :context (:dict ("x" ""))
  :expected "no")
 
 (:case "if-elif"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for n in [1, 2, 3] %}{% if n == 1 %}one{% elif n == 2 %}two{% else %}many{% endif %} {% endfor %}"
  :context (:dict)
  :expected "one two many ")
 
 (:case "if-elif-no-else"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for n in [1, 2, 3] %}{% if n == 1 %}a{% elif n == 2 %}b{% endif %}{% endfor %}"
  :context (:dict)
  :expected "ab")
 
 (:case "if-nested"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% if a %}{% if b %}ab{% else %}a{% endif %}{% endif %}"
  :context (:dict ("a" :true) ("b" :false))
  :expected "a")
 
 (:case "for-list"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for x in xs %}{{ x }},{% endfor %}"
  :context (:dict ("xs" #(1 2 3)))
  :expected "1,2,3,")
 
 (:case "for-else"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for x in xs %}{{ x }}{% else %}empty{% endfor %}"
  :context (:dict ("xs" #()))
  :expected "empty")
 
 (:case "for-else-undefined"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for x in nope %}{{ x }}{% else %}empty{% endfor %}"
  :context (:dict)
  :expected "empty")
 
 (:case "for-string"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for c in 'abc' %}{{ c }}.{% endfor %}"
  :context (:dict)
  :expected "a.b.c.")
 
 (:case "for-dict-keys"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for k in d %}{{ k }} {% endfor %}"
  :context (:dict ("d" (:dict ("b" 1) ("a" 2))))
  :expected "b a ")
 
 (:case "for-items-unpack"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for k, v in d.items() %}{{ k }}={{ v }};{% endfor %}"
  :context (:dict ("d" (:dict ("b" 1) ("a" 2))))
  :expected "b=1;a=2;")
 
 (:case "for-unpack-paren"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for (a, b) in pairs %}{{ a }}{{ b }} {% endfor %}"
  :context (:dict ("pairs" #(#(1 2) #(3 4))))
  :expected "12 34 ")
 
 (:case "loop-vars"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for x in 'abc' %}{{ loop.index }}{{ loop.index0 }}{{ loop.revindex }}{{ loop.revindex0 }}{{ loop.first }}{{ loop.last }}{{ loop.length }} {% endfor %}"
  :context (:dict)
  :expected "1032TrueFalse3 2121FalseFalse3 3210FalseTrue3 ")
 
 (:case "loop-prev-next"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for x in [1, 2, 3] %}[{{ loop.previtem }}|{{ loop.nextitem }}]{% endfor %}"
  :context (:dict)
  :expected "[|2][1|3][2|]")
 
 (:case "loop-nested"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for a in [1, 2] %}{% for b in 'xy' %}{{ loop.index }}{{ b }}{% endfor %}{{ loop.index }};{% endfor %}"
  :context (:dict)
  :expected "1x2y1;1x2y2;")
 
 (:case "for-filter"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for x in range(10) if x is odd %}{{ x }}{% endfor %}"
  :context (:dict)
  :expected "13579")
 
 (:case "for-filter-loop-index"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for x in xs if x %}{{ loop.index }}:{{ x }} {% endfor %}"
  :context (:dict ("xs" #(0 "a" "" "b")))
  :expected "1:a 2:b ")
 
 (:case "break"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls t)
  :template "{% for x in range(10) %}{% if x == 3 %}{% break %}{% endif %}{{ x }}{% endfor %}"
  :context (:dict)
  :expected "012")
 
 (:case "continue"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls t)
  :template "{% for x in range(5) %}{% if x is even %}{% continue %}{% endif %}{{ x }}{% endfor %}"
  :context (:dict)
  :expected "13")
 
+(:case "break-hf-chat"
+ :syntax :hf-chat
+ :template "{% for x in range(10) %}{% if x == 3 %}{% break %}{% endif %}{{ x }}{% endfor %}"
+ :context (:dict)
+ :expected "012")
+
+(:case "for-recursive"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for n in tree recursive %}{{ n.v }}{% if n.c %}[{{ loop(n.c) }}]{% endif %}{% endfor %}"
+ :context (:dict ("tree" #((:dict ("v" 1) ("c" #((:dict ("v" 2) ("c" #((:dict ("v" 3))))) (:dict ("v" 3))))) (:dict ("v" 4)))))
+ :expected "1[2[3]3]4")
+
+(:case "for-recursive-depth"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for n in tree recursive %}{{ loop.depth }}{{ loop.depth0 }}{{ loop.index }}{% if n.c %}({{ loop(n.c) }}){% endif %} {% endfor %}"
+ :context (:dict ("tree" #((:dict ("v" 1) ("c" #((:dict ("v" 2) ("c" #((:dict ("v" 3))))) (:dict ("v" 3))))) (:dict ("v" 4)))))
+ :expected "101(211(321 ) 212 ) 102 ")
+
+(:case "for-recursive-scope"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set x = 'o' %}{% for n in tree recursive %}{{ x }}{% set x = n.v %}{{ x }}{% if n.c %}({{ loop(n.c) }}){% endif %}{% endfor %}{{ x }}"
+ :context (:dict ("tree" #((:dict ("v" 1) ("c" #((:dict ("v" 2) ("c" #((:dict ("v" 3))))) (:dict ("v" 3))))) (:dict ("v" 4)))))
+ :expected "o1(o2(o3)o3)o4o")
+
+(:case "for-recursive-filter"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for n in tree if n.v != 3 recursive %}{{ n.v }}{% if n.c %}[{{ loop(n.c) | trim }}]{% endif %}{% endfor %}"
+ :context (:dict ("tree" #((:dict ("v" 1) ("c" #((:dict ("v" 2) ("c" #((:dict ("v" 3))))) (:dict ("v" 3))))) (:dict ("v" 4)))))
+ :expected "1[2[]]4")
+
+(:case "for-recursive-in-set"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for n in tree recursive %}{% set inner %}{{ loop(n.c) if n.c }}{% endset %}<{{ n.v }}{{ inner }}>{% endfor %}"
+ :context (:dict ("tree" #((:dict ("v" 1) ("c" #((:dict ("v" 2) ("c" #((:dict ("v" 3))))) (:dict ("v" 3))))) (:dict ("v" 4)))))
+ :expected "<1<2<3>><3>><4>")
+
+(:case "loop-depth-plain"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for x in [1] %}{% for y in [2] %}{{ loop.depth }}{{ loop.depth0 }}{% endfor %}{% endfor %}"
+ :context (:dict)
+ :expected "10")
+
 (:case "set-simple"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% set x = 'v' %}{{ x }}"
  :context (:dict)
  :expected "v")
 
 (:case "set-shadows-context"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{{ x }}{% set x = 2 %}{{ x }}"
  :context (:dict ("x" 1))
  :expected "12")
 
 (:case "set-expression"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% set n = xs | length %}{{ n * 2 }}"
  :context (:dict ("xs" #(1 2)))
  :expected "4")
 
 (:case "set-in-if-leaks"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% if true %}{% set x = 'in' %}{% endif %}{{ x }}"
  :context (:dict)
  :expected "in")
 
 (:case "set-in-if-not-taken"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% if false %}{% set x = 'in' %}{% endif %}[{{ x }}]"
  :context (:dict ("x" "ctx"))
  :expected "[ctx]")
 
 (:case "set-in-if-else"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% if c %}{% set x = 'a' %}{% else %}{% set x = 'b' %}{% endif %}{{ x }}"
  :context (:dict ("c" :false))
  :expected "b")
 
 (:case "set-in-elif"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% if a %}{% set x = 1 %}{% elif b %}{% set x = 2 %}{% endif %}{{ x }}"
  :context (:dict ("a" :false) ("b" :true))
  :expected "2")
 
 (:case "set-in-nested-if"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% if a %}{% if b %}{% set x = 'ab' %}{% endif %}{% endif %}{{ x }}"
  :context (:dict ("a" :true) ("b" :true))
  :expected "ab")
 
 (:case "set-in-for-scoped"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% set x = 'out' %}{% for i in [1] %}{% set x = 'in' %}{{ x }}{% endfor %}{{ x }}"
  :context (:dict)
  :expected "inout")
 
+(:case "set-in-for-reads-outer-first"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set x = 'out' %}{% for i in [1, 2] %}{{ x }}{% set x = i %}{{ x }}{% endfor %}{{ x }}"
+ :context (:dict)
+ :expected "out1out2out")
+
+(:case "set-in-for-not-carried"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for i in [1, 2] %}[{{ y }}]{% set y = i %}{% endfor %}[{{ y }}]"
+ :context (:dict)
+ :expected "[][][]")
+
+(:case "set-in-if-in-for-scoped"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% if true %}{% set x = 1 %}{% endif %}{% for i in [1] %}{% if true %}{% set x = 2 %}{% endif %}{{ x }}{% endfor %}{{ x }}"
+ :context (:dict)
+ :expected "21")
+
+(:case "set-replaces-in-frame"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set x = 1 %}{% set x = x + 1 %}{{ x }}"
+ :context (:dict)
+ :expected "2")
+
 (:case "set-in-if-in-for"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for i in [1, 2] %}{% if i == 2 %}{% set y = i %}{% endif %}[{{ y }}]{% endfor %}"
  :context (:dict)
  :expected "[][2]")
 
 (:case "set-system-message"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% if messages[0].role == 'system' %}{% set sys = messages[0].content %}{% set rest = messages[1:] %}{% else %}{% set rest = messages %}{% endif %}{{ sys }}|{% for m in rest %}{{ m.role }} {% endfor %}"
  :context (:dict ("messages" #((:dict ("role" "system") ("content" "Be brief.")) (:dict ("role" "user") ("content" "Hi")) (:dict ("role" "assistant") ("content" "Hello!")) (:dict ("role" "user") ("content" "Bye")))))
  :expected "Be brief.|user assistant user ")
 
 (:case "set-block"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% set x %}a{{ 1 + 1 }}b{% endset %}[{{ x }}]"
  :context (:dict)
  :expected "[a2b]")
 
 (:case "set-block-loop"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% set x %}{% for i in range(3) %}{{ i }}{% endfor %}{% endset %}{{ x | length }}:{{ x }}"
  :context (:dict)
  :expected "3:012")
 
 (:case "set-block-filter"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% set x | upper %}abc{% endset %}{{ x }}"
  :context (:dict)
  :expected "ABC")
 
 (:case "set-block-nested"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% set a %}<{% set b %}in{% endset %}{{ b }}>{% endset %}{{ a }}"
  :context (:dict)
  :expected "<in>")
 
+(:case "set-block-filter-chain"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set x | replace('a', 'b') | upper %}aa{% endset %}{{ x }}"
+ :context (:dict)
+ :expected "BB")
+
+(:case "set-block-scoped"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set a %}{% set z = 1 %}{{ z }}{% endset %}{{ a }}[{{ z }}]"
+ :context (:dict)
+ :expected "1[]")
+
 (:case "namespace"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% set ns = namespace(found=false) %}{% for x in [1, 2, 3] %}{% if x == 2 %}{% set ns.found = true %}{% endif %}{% endfor %}{{ ns.found }}"
  :context (:dict)
  :expected "True")
 
 (:case "namespace-counter"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% set ns = namespace(n=0) %}{% for x in 'abc' %}{% set ns.n = ns.n + 1 %}{% endfor %}{{ ns.n }}"
  :context (:dict)
  :expected "3")
 
 (:case "namespace-accumulate"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% set ns = namespace(s='', last=none) %}{% for m in messages %}{% set ns.s = ns.s ~ m.role[0] %}{% set ns.last = loop.index0 %}{% endfor %}{{ ns.s }} {{ ns.last }}"
  :context (:dict ("messages" #((:dict ("role" "system") ("content" "Be brief.")) (:dict ("role" "user") ("content" "Hi")) (:dict ("role" "assistant") ("content" "Hello!")) (:dict ("role" "user") ("content" "Bye")))))
  :expected "suau 3")
 
 (:case "namespace-new-attr"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% set ns = namespace() %}{% set ns.x = 'late' %}{{ ns.x }}"
  :context (:dict)
  :expected "late")
 
 (:case "namespace-dict-arg"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% set ns = namespace({'a': 1}, b=2) %}{{ ns.a }}{{ ns.b }}"
  :context (:dict)
  :expected "12")
 
+(:case "namespace-hf-chat"
+ :syntax :hf-chat
+ :template "{% set ns = namespace(n=0) %}{% for x in 'ab' %}{% set ns.n = ns.n + 1 %}{% endfor %}{{ ns.n }} {{ ns }}"
+ :context (:dict)
+ :expected "2 <Namespace {'n': 2}>")
+
 (:case "macro-simple"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% macro hi(name) %}Hi {{ name }}!{% endmacro %}{{ hi('Bob') }}"
  :context (:dict)
  :expected "Hi Bob!")
 
 (:case "macro-defaults"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% macro f(a, b='B', c=1 + 1) %}{{ a }}{{ b }}{{ c }}{% endmacro %}{{ f(1) }} {{ f(1, 2) }} {{ f(1, c=3) }}"
  :context (:dict)
  :expected "1B2 122 1B3")
 
 (:case "macro-kwargs"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% macro f(a, b) %}{{ a }}-{{ b }}{% endmacro %}{{ f(b='y', a='x') }}"
  :context (:dict)
  :expected "x-y")
 
 (:case "macro-context"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% macro f() %}{{ who }}{% endmacro %}{{ f() }}"
  :context (:dict ("who" "ctx"))
  :expected "ctx")
 
 (:case "macro-in-expression"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% macro f(x) %} {{ x }} {% endmacro %}[{{ f('a') | trim }}] {{ f('b') | length }}"
  :context (:dict)
  :expected "[a] 3")
 
 (:case "macro-in-set"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% macro f(x) %}<{{ x }}>{% endmacro %}{% set y = f(1) ~ f(2) %}{{ y }}"
  :context (:dict)
  :expected "<1><2>")
 
 (:case "macro-method-on-result"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% macro f() %}text/nothink{% endmacro %}{{ f().endswith('/nothink') }}"
  :context (:dict)
  :expected "True")
 
 (:case "macro-recursive"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% macro count(n) %}{{ n }}{% if n > 0 %},{{ count(n - 1) }}{% endif %}{% endmacro %}{{ count(3) }}"
  :context (:dict)
  :expected "3,2,1,0")
 
 (:case "macro-calls-macro"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% macro a() %}A{% endmacro %}{% macro b() %}[{{ a() }}]{% endmacro %}{{ b() }}"
  :context (:dict)
  :expected "[A]")
 
+(:case "macro-short-circuit"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro f(x) %}<{{ x }}>{% endmacro %}{{ false and f(1) }}|{{ true or f(2) }}|{{ f(3) if false else 'n' }}|{{ f(4) if true }}"
+ :context (:dict)
+ :expected "False|True|n|<4>")
+
+(:case "macro-sees-top-level-set"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set x = 1 %}{% macro f() %}{{ x }}{% endmacro %}{% set x = 2 %}{{ f() }}"
+ :context (:dict)
+ :expected "2")
+
+(:case "macro-sees-set-in-if"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro f() %}{{ x }}{% endmacro %}{% if true %}{% set x = 3 %}{% endif %}{{ f() }}"
+ :context (:dict)
+ :expected "3")
+
+(:case "macro-not-loop-locals"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro f() %}[{{ i }}]{% endmacro %}{% for i in [1] %}{{ f() }}{% endfor %}"
+ :context (:dict)
+ :expected "[]")
+
+(:case "macro-set-scoped"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro f() %}{% set z = 1 %}{{ z }}{% endmacro %}{{ f() }}[{{ z }}]"
+ :context (:dict)
+ :expected "1[]")
+
 (:case "call-block"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% macro wrap(tag) %}<{{ tag }}>{{ caller() }}</{{ tag }}>{% endmacro %}{% call wrap('b') %}bold {{ x }}{% endcall %}"
  :context (:dict ("x" 1))
  :expected "<b>bold 1</b>")
 
 (:case "call-block-twice"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% macro twice() %}{{ caller() }}{{ caller() }}{% endmacro %}{% call twice() %}ab{% endcall %}"
  :context (:dict)
  :expected "abab")
 
+(:case "call-block-params"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro w() %}{{ caller(1, 2) }}|{{ caller(3) | trim }}{% endmacro %}{% call(a, b=5, c=9) w() %} {{ a }}{{ b }}{{ c }} {% endcall %}"
+ :context (:dict)
+ :expected " 129 |359")
+
+(:case "call-block-sees-locals"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro w() %}{{ caller() }}{% endmacro %}{% for i in [7] %}{% call w() %}{{ i }}{% set q = 1 %}{% endcall %}{% endfor %}[{{ q }}]"
+ :context (:dict)
+ :expected "7[]")
+
 (:case "raise-in-if"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax :hf-chat
  :template "{% if x %}{{ raise_exception('x is set') }}{% endif %}ok"
  :context (:dict ("x" :false))
  :expected "ok")
 
 (:case "raise"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax :hf-chat
  :template "{% if x %}{{ raise_exception('x is set: ' ~ x) }}{% endif %}ok"
  :context (:dict ("x" 5))
  :error "x is set: 5")
 
 (:case "raise-in-expression"
- :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil)
+ :syntax :hf-chat
  :template "{{ 'fine' if ok else raise_exception('not ok') }}"
  :context (:dict ("ok" :false))
  :error "not ok")
@@ -330,6 +456,12 @@
  :template "{% for m in messages %}{% if m.role == 'assistant' %}{% generation %}{{ m.content }}{% endgeneration %}{% else %}{{ m.content }}{% endif %}|{% endfor %}"
  :context (:dict ("messages" #((:dict ("role" "system") ("content" "Be brief.")) (:dict ("role" "user") ("content" "Hi")) (:dict ("role" "assistant") ("content" "Hello!")) (:dict ("role" "user") ("content" "Bye")))))
  :expected "Be brief.|Hi|Hello!|Bye|")
+
+(:case "generation-scope"
+ :syntax :hf-chat
+ :template "{% set x = 'o' %}{% generation %}{% set x = 'g' %}{{ x }}{% endgeneration %}{{ x }}"
+ :context (:dict)
+ :expected "go")
 
 (:case "hf-chat-trims"
  :syntax :hf-chat
