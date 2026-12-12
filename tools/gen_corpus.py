@@ -438,11 +438,9 @@ BASE = "<title>{% block title %}Site{% endblock %}</title>\n<main>{% block body 
 LAYOUT = {"base.html": BASE}
 
 INHERITANCE_GAPS = {
-    "block-unscoped-in-loop": "template-protocol#22",
-    "self-ancestor-block": "template-protocol#23",
-    "super-no-parent": "template-protocol#23",
-    "include-in-override-same-block": "template-protocol#21",
-    "include-sees-macros": "template-protocol#24",
+    # The included template's m() lowers to a global: the IR has no
+    # variable-else-global lookup yet.
+    "include-sees-macros": "template-protocol#31",
 }
 
 GAPS["inheritance"] = INHERITANCE_GAPS
@@ -537,6 +535,26 @@ group("inheritance")([
      {}, {"templates": {**LAYOUT, "i": "{% block title %}I{% endblock %}"}}),
     ("include-trim-lstrip", "a\n  {% include 'i' %}\nb", {}, {"templates": {"i": "I\n"}, "trim": True, "lstrip": True}),
     ("include-sees-macros", "{% macro m() %}M{% endmacro %}{% include 'i' %}", {}, {"templates": {"i": "{{ m() }}"}}),
+    ("include-without-context", "{% set y = 2 %}{% include 'i' without context %}", {"x": 1},
+     {"templates": {"i": "[{{ x }}|{{ y }}]"}}),
+    ("include-without-context-in-loop", "{% for z in [3] %}{% include 'i' without context %}{% endfor %}", {},
+     {"templates": {"i": "[{{ z }}]"}}),
+    ("include-without-context-no-macros", "{% macro m() %}M{% endmacro %}{% include 'i' without context %}", {},
+     {"templates": {"i": "[{{ m is defined }}]"}}),
+    ("include-without-context-own-blocks",
+     "{% extends 'base.html' %}{% block title %}{% include 'i' without context %}{% endblock %}", {},
+     {"templates": {**LAYOUT, "i": "{% block title %}I{% endblock %}"}}),
+    ("include-without-context-globals", "{% include 'i' without context %}", {},
+     {"templates": {"i": "{{ range(2) | list }}"}}),
+    ("include-ignore-missing-without-context", "a{% include 'missing' ignore missing without context %}b", {}, {}),
+    ("include-without-context-set-does-not-leak", "{% set y = 2 %}{% include 'i' without context %}{{ y }}", {},
+     {"templates": {"i": "{% set y = 9 %}{{ y }}"}}),
+    ("super-no-parent-filtered", "{% block b %}{{ super() | upper }}{% endblock %}", {}, {}),
+    ("self-ancestor-block-in-loop",
+     "{% extends 'base.html' %}{% block body %}{% for i in [1] %}{{ self.title() }}{{ i }}{% endfor %}{% endblock %}",
+     {}, {"templates": LAYOUT}),
+    ("self-block-unscoped-sees-top-level",
+     "{% set v = 1 %}{% block t %}[{{ v }}]{% endblock %}{% for v in [2] %}{{ self.t() }}{% endfor %}", {}, {}),
     ("extends-missing", "{% extends 'missing' %}", {}, {}),
 ])
 
@@ -557,9 +575,7 @@ LIBS = {"forms": FORMS, "ctx": CTX, "greet": GREET,
         "outer": "{% import 'greet' as gr %}{% macro twice(n) %}{{ gr.g(n) }}/{{ gr.g(n) }}{% endmacro %}",
         "base.html": BASE}
 
-GAPS["imports"] = {
-    "from-import-missing-name-called": "template-protocol#27",
-}
+GAPS["imports"] = {}
 
 group("imports")([
     ("import-call", "{% import 'forms' as f %}{{ f.input('user') }}", {}, {"templates": LIBS}),
