@@ -16,6 +16,11 @@
 ;;;   GENERATION-TAG         accept transformers' {% generation %} …
 ;;;                          {% endgeneration %} (a scope); when NIL it is an
 ;;;                          unknown tag
+;;;   I18N                   jinja2.ext.i18n: {% trans %} / {% pluralize %} /
+;;;                          {% endtrans %} and calls of _, gettext, ngettext,
+;;;                          pgettext, npgettext (i18n.lisp); when NIL trans is
+;;;                          an unknown tag. MAKE-JINJA-ENVIRONMENT :I18N T
+;;;                          defaults to a syntax with it on
 ;;;   RUNTIME                :jinja (Jinja's own filters and globals) or
 ;;;                          :hf-chat (transformers' overrides, below). The
 ;;;                          entries themselves live in the environments
@@ -63,6 +68,7 @@
                   :reader jinja-syntax-loop-controls)
    (generation-tag :initarg :generation-tag :initform nil
                    :reader jinja-syntax-generation-tag)
+   (i18n :initarg :i18n :initform nil :reader jinja-syntax-i18n)
    (runtime :initarg :runtime :initform :jinja :reader jinja-syntax-runtime
             :type (member :jinja :hf-chat)))
   (:documentation "Jinja 3.1 (plain text) front end. Options: see the file header."))

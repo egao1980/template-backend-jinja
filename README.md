@@ -69,6 +69,29 @@ Jinja's lexer merges adjacent literal text (around comments, `{% raw %}` and whi
 
 Each entry is `(OFFSET LINE COLUMN)`: the character at OFFSET of S is at that line and column, the ones after it follow on until the next entry. An op the map does not hold gives `((0 LINE COLUMN))` from its own `(:at …)`.
 
+## i18n (jinja2.ext.i18n)
+
+Since 0.8.0 (#21): `jinja2.ext.i18n` with newstyle gettext, on [i18n-protocol](https://github.com/egao1980/i18n-protocol) 0.2.0 catalogs. Off by default; `make-hf-chat-environment` never has it.
+
+```lisp
+(let ((env (template-backend-jinja:make-jinja-environment
+            :i18n t
+            :catalog (i18n-protocol:make-memory-catalog
+                      :locale "de" :messages '(("Hello %(name)s!" "Hallo %(name)s!"))))))
+  (template-protocol:render-template
+   (template-protocol:compile-template "{% trans %}Hello {{ name }}!{% endtrans %}" :env env)
+   (template-protocol:template-dict '("name" "Ada"))))
+;; => "Hallo Ada!"
+```
+
+- **Opt-in.** `:i18n t` makes the default syntax a `jinja-syntax` with `:i18n t` (reader `jinja-syntax-i18n`); a `:syntax` you pass is kept. Without it `{% trans %}` is an unknown tag and `_()` / `gettext()` are unknown names.
+- **Tags.** `{% trans ["context"] [trimmed|notrimmed] [name[=expr], …] %}…[{% pluralize [name] %}…]{% endtrans %}`, Jinja's rules: only `{{ name }}` in the body, `%` doubles to `%%` in the msgid, the first variable (or the one `pluralize` names) is the count, a count expression is evaluated once, `trimmed` collapses whitespace. Syntax errors on Jinja's line.
+- **Globals.** `_` / `gettext(s, **vars)`, `ngettext(s, p, n, **vars)` (`num` defaults to n), `pgettext(c, s, **vars)` (`context` defaults to c), `npgettext(c, s, p, n, **vars)`, all safe under `:untrusted`. The translation is always `%`-formatted with the variables (`%(name)s`, `%(name)r`, `%(num)d`, `%%`); other conversions and missing keys are `template-render-error`s, as Python's TypeError / KeyError.
+- **Catalog.** The environment's `:catalog`, else `i18n-protocol:*message-catalog*` at render time, so one compiled template renders in several locales (`with-catalog`). A missing entry renders the msgid (plural: the singular when n = 1). No catalog at all: `i18n-catalog-error`, reported as a `template-render-error` with it as the cause (USE-VALUE / CONTINUE).
+- **Escaping.** The result is built in a capture emitter of the environment's emitter: translation text as template text, each variable as a value. The text emitter gives a plain string; an escaping emitter escapes the variables only, and its safe value is not escaped again.
+
+Since the variables are user data, the parser passes them to the globals as one leading dict, `(:global "gettext" (:dict ("name" (:var "name"))) "Hello %(name)s!")`; a trans tag lowers to `(:value …)` of that call. No IR node, no template-protocol change.
+
 ## Limits
 
 Chat templates come from model files and users, so both environments are untrusted and get default limits (`*default-limits*`). Crossing one signals `template-limit-exceeded` (CONTINUE lifts that limit for the rest of the render):
@@ -93,7 +116,7 @@ Override per environment (`(make-hf-chat-environment :limits '(:output-size 4000
 
 Brief: cl-stack [`docs/capabilities/template.md`](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/template.md), milestone T1.
 
-Status: 0.7.0, published on GHCR. 0.7.0 adds the text map and `text-segments`: source positions inside merged text (#19). 0.6.0 moved to template-protocol 0.7.0: Jinja name lookup for calls, `loop` hidden from includes and imports inside a `for`, macros shadowed by locals in an include, `super()` without a parent from the core (#17). 0.5.0 moved to template-protocol 0.6.0: Jinja's block scoping, `self.name()`, `include … without context` and include block isolation (#13, #15). 0.4.0 added imports, macro values and a computed `extends` (#11); 0.3.0 added template inheritance and include (#9).
+Status: 0.8.0. 0.8.0 adds jinja2.ext.i18n on i18n-protocol (#21) and `list.count` / `tuple.count`. 0.7.0 adds the text map and `text-segments`: source positions inside merged text (#19). 0.6.0 moved to template-protocol 0.7.0: Jinja name lookup for calls, `loop` hidden from includes and imports inside a `for`, macros shadowed by locals in an include, `super()` without a parent from the core (#17). 0.5.0 moved to template-protocol 0.6.0: Jinja's block scoping, `self.name()`, `include … without context` and include block isolation (#13, #15). 0.4.0 added imports, macro values and a computed `extends` (#11); 0.3.0 added template inheritance and include (#9).
 
 Tests: `cl-repo test --system template-backend-jinja` (or `./check-feature.sh`). The expected outputs under `tests/corpus/` were made once with Jinja 3.1.6 and transformers 5.25.1 by `tools/gen_corpus.py`; the tests never run Python. Gated chat templates (Llama, Gemma) are not in the repo: render them locally with `tools/gen_corpus.py gated DIR` and set `TEMPLATE_JINJA_GATED_DIR=DIR` to test them.
 

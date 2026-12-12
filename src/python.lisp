@@ -346,6 +346,72 @@ for finite floats (float.__repr__), nan / inf / -inf otherwise."
   "Python's repr(X)."
   (with-output-to-string (s) (%write-py x s t)))
 
+;;; ---- printf-style formatting with a mapping (newstyle gettext) ----
+
+(defun %python-value-p (x)
+  "Is X a value Python's str() writes (%WRITE-PY), rather than an emitter's
+own value (a safe markup value) to hand over as is?"
+  (or (stringp x) (characterp x) (numberp x) (symbolp x)
+      (%undefined-p x) (%none-p x) (%sequence-p x) (%mapping-p x)
+      (template-protocol:template-namespace-p x)))
+
+(defun %py-format-conversion (emitter value conversion index)
+  "One %(key)C conversion of VALUE into EMITTER at :text."
+  (case conversion
+    (#\s (template-protocol:emit-value
+          emitter (if (%python-value-p value) (%py-str value) value) :text))
+    (#\r (template-protocol:emit-value emitter (%py-repr value) :text))
+    ((#\d #\i #\u)
+     (let ((n (%number-value value)))
+       (if n
+           (template-protocol:emit-value emitter (format nil "~D" (truncate n)) :text)
+           (template-protocol:emit-value
+            emitter
+            (%python-error "%~C format: a real number is required, not ~A"
+                           conversion (%py-type-name value))
+            :text))))
+    (t (%python-error "unsupported format character '~C' (0x~(~X~)) at index ~D"
+                      conversion (char-code conversion) index))))
+
+(defun %py-format-into (emitter string lookup)
+  "Python's STRING % MAPPING written to EMITTER: literal runs through
+EMIT-TEXT, each conversion's value through EMIT-VALUE at :text. LOOKUP maps a
+key to (values VALUE FOUND-P). Conversions: %% and %(key)s / r / d / i / u;
+anything else is Python's TypeError / ValueError (%PYTHON-ERROR; USE-VALUE
+of a missing key supplies its value)."
+  (let ((end (length string)) (start 0))
+    (flet ((flush (to)
+             (when (< start to)
+               (template-protocol:emit-text emitter (subseq string start to)))))
+      (loop
+        (let ((p (position #\% string :start start)))
+          (unless p
+            (flush end)
+            (return))
+          (flush p)
+          (when (>= (1+ p) end)
+            (%python-error "incomplete format")
+            (return))
+          (let ((c (char string (1+ p))))
+            (cond ((char= c #\%)
+                   (template-protocol:emit-text emitter "%")
+                   (setf start (+ p 2)))
+                  ((char= c #\()
+                   (let ((close (position #\) string :start (+ p 2))))
+                     (when (or (null close) (>= (1+ close) end))
+                       (%python-error "incomplete format~:[ key~;~]" close)
+                       (return))
+                     (let ((key (subseq string (+ p 2) close)))
+                       (multiple-value-bind (value found) (funcall lookup key)
+                         (%py-format-conversion
+                          emitter
+                          (if found value (%python-error "KeyError: '~A'" key))
+                          (char string (1+ close)) (1+ close))))
+                     (setf start (+ close 2))))
+                  (t
+                   (%python-error "not enough arguments for format string")
+                   (return)))))))))
+
 ;;; ---- Number parsing (Python's int() and float() of a string) ----
 
 (defun %digit-run-end (s start radix)

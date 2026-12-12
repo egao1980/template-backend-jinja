@@ -5,6 +5,7 @@ Run once, by hand; the Lisp tests never run Python:
     uv run --with 'jinja2==3.1.6' --with 'transformers==5.25.1' --with huggingface_hub \
         python -I tools/gen_corpus.py jinja            # tests/corpus/jinja/*.sexp
     uv run ... python -I tools/gen_corpus.py chat      # tests/corpus/chat/<model>/
+    uv run ... python -I tools/gen_corpus.py i18n      # tests/corpus/i18n/cases.sexp
     uv run ... python -I tools/gen_corpus.py gated DIR # Llama / Gemma into DIR (never committed)
 
 Run from the checkout root. The `jinja` corpus renders each case with plain
@@ -882,6 +883,165 @@ def gen_jinja():
     print(f"jinja corpus: {total} cases in {len(GROUPS)} groups")
 
 
+# ---------------------------------------------------------------- i18n corpus
+#
+# jinja2.ext.i18n with newstyle gettext (install_gettext_translations(...,
+# newstyle=True)) over a small catalog per locale, in Jinja's sandbox. A case
+# gives its locale ("de", "ru"; None: no catalog entries, NullTranslations)
+# and autoescape. Catalog entries are written as MAKE-MEMORY-CATALOG reads
+# them: (MSGID MSGSTR [:context C]), MSGSTR a string or #(plural forms).
+
+I18N_CATALOGS = {
+    "de": [
+        ("Hello", "Hallo", None),
+        ("Hello %(name)s!", "Hallo %(name)s!", None),
+        ("Hello %(user)s!", "Hallo %(user)s!", None),
+        ("Hello world", "Hallo Welt", None),
+        ("100%% sure", "100%% sicher", None),
+        ("Hi <b>%(name)s</b>", "Hallo <b>%(name)s</b> & Co", None),
+        ("%(count)s apple", ["%(count)s Apfel", "%(count)s Äpfel"], None),
+        ("%(num)s file", ["%(num)s Datei", "%(num)s Dateien"], None),
+        ("%(num)d message", ["%(num)d Nachricht", "%(num)d Nachrichten"], None),
+        ("%(user)s has %(count)s apple", ["%(user)s hat %(count)s Apfel", "%(user)s hat %(count)s Äpfel"], None),
+        ("Open", "Öffnen", "menu"),
+        ("Open", "Geöffnet", "state"),
+        ("%(count)s message", ["%(count)s Nachricht (Post)", "%(count)s Nachrichten (Post)"], "mail"),
+        ("%(num)d new", ["%(num)d neue (%(context)s)", "%(num)d neue (%(context)s, viele)"], "mail"),
+    ],
+    "ru": [
+        ("Hello", "Привет", None),
+        ("%(count)s apple", ["%(count)s яблоко", "%(count)s яблока", "%(count)s яблок"], None),
+    ],
+}
+
+I18N_PLURAL = {
+    "de": lambda n: 0 if n == 1 else 1,
+    "ru": lambda n: (0 if n % 10 == 1 and n % 100 != 11
+                     else 1 if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 2),
+}
+
+
+class CatalogTranslations:
+    """gettext.NullTranslations-like translations over I18N_CATALOGS."""
+
+    def __init__(self, locale):
+        self.plural = I18N_PLURAL.get(locale, lambda n: 0 if n == 1 else 1)
+        self.messages = {(c, k): v for k, v, c in I18N_CATALOGS.get(locale, [])}
+
+    def _get(self, context, key, n=None):
+        v = self.messages.get((context, key))
+        if v is None:
+            return None
+        if isinstance(v, str):
+            return v
+        return v[min(self.plural(n), len(v) - 1)] if n is not None else v[0]
+
+    def gettext(self, s):
+        r = self._get(None, s)
+        return s if r is None else r
+
+    def ngettext(self, s, p, n):
+        r = self._get(None, s, n)
+        return (s if n == 1 else p) if r is None else r
+
+    def pgettext(self, c, s):
+        r = self._get(c, s)
+        return s if r is None else r
+
+    def npgettext(self, c, s, p, n):
+        r = self._get(c, s, n)
+        return (s if n == 1 else p) if r is None else r
+
+
+I18N_CASES = [
+    # (name, template, context, locale, autoescape)
+    ("trans-plain", "{% trans %}Hello{% endtrans %}", {}, "de", False),
+    ("trans-plain-ru", "{% trans %}Hello{% endtrans %}", {}, "ru", False),
+    ("trans-untranslated", "{% trans %}Goodbye{% endtrans %}", {}, "de", False),
+    ("trans-no-catalog", "{% trans %}Hello{% endtrans %}", {}, None, False),
+    ("trans-context-variable", "{% trans %}Hello {{ name }}!{% endtrans %}", {"name": "Ada"}, "de", False),
+    ("trans-bound-variable", "{% trans user=u.name %}Hello {{ user }}!{% endtrans %}", {"u": {"name": "Ada"}}, "de", False),
+    ("trans-bound-shorthand", "{% trans name %}Hello {{ name }}!{% endtrans %}", {"name": "Bo"}, "de", False),
+    ("trans-undefined-variable", "[{% trans %}Hello {{ nobody }}!{% endtrans %}]", {}, "de", False),
+    ("trans-variable-int", "{% trans name=42 %}Hello {{ name }}!{% endtrans %}", {}, "de", False),
+    ("trans-percent", "{% trans %}100% sure{% endtrans %}", {}, "de", False),
+    ("trans-percent-untranslated", "{% trans %}50% off, {{ x }}{% endtrans %}", {"x": "now"}, "de", False),
+    ("trans-trimmed", "{% trans trimmed %}\n   Hello\n      world\n{% endtrans %}", {}, "de", False),
+    ("trans-notrimmed", "[{% trans notrimmed %}\n   Hello\n      world\n{% endtrans %}]", {}, "de", False),
+    ("trans-trimmed-with-var", "{% trans trimmed name=n %}\n  Hello\n  {{ name }}!\n{% endtrans %}", {"n": "Ada"}, "de", False),
+    ("pluralize-one", "{% trans count=n %}{{ count }} apple{% pluralize %}{{ count }} apples{% endtrans %}", {"n": 1}, "de", False),
+    ("pluralize-many", "{% trans count=n %}{{ count }} apple{% pluralize %}{{ count }} apples{% endtrans %}", {"n": 3}, "de", False),
+    ("pluralize-zero", "{% trans count=n %}{{ count }} apple{% pluralize %}{{ count }} apples{% endtrans %}", {"n": 0}, "de", False),
+    ("pluralize-ru", "{% for n in [1, 2, 5, 11, 21, 22, 111] %}{% trans count=n %}{{ count }} apple{% pluralize %}{{ count }} apples{% endtrans %};{% endfor %}", {}, "ru", False),
+    ("pluralize-untranslated", "{% for n in [1, 2] %}{% trans count=n %}{{ count }} pear{% pluralize %}{{ count }} pears{% endtrans %};{% endfor %}", {}, "de", False),
+    ("pluralize-length", "{% trans count=xs|length %}{{ count }} apple{% pluralize %}{{ count }} apples{% endtrans %}", {"xs": [1, 2]}, "de", False),
+    ("pluralize-call", "{% trans count=xs.count(1) %}{{ count }} apple{% pluralize %}{{ count }} apples{% endtrans %}", {"xs": [1, 1, 2]}, "de", False),
+    ("pluralize-first-variable", "{% trans %}{{ count }} apple{% pluralize %}{{ count }} apples{% endtrans %}", {"count": 2}, "de", False),
+    ("pluralize-named", "{% trans user=u, count=n %}{{ user }} has {{ count }} apple{% pluralize count %}{{ user }} has {{ count }} apples{% endtrans %}", {"u": "Ada", "n": 4}, "de", False),
+    ("pluralize-num", "{% trans num=n %}{{ num }} file{% pluralize %}{{ num }} files{% endtrans %}", {"n": 2}, "de", False),
+    ("trans-context", "{% trans \"menu\" %}Open{% endtrans %}|{% trans \"state\" %}Open{% endtrans %}|{% trans %}Open{% endtrans %}", {}, "de", False),
+    ("trans-context-plural", "{% for n in [1, 3] %}{% trans \"mail\" count=n %}{{ count }} message{% pluralize %}{{ count }} messages{% endtrans %};{% endfor %}", {}, "de", False),
+    ("trans-context-trimmed", "{% trans \"menu\" trimmed %}\n  Open\n{% endtrans %}", {}, "de", False),
+    ("underscore", "{{ _('Hello') }} {{ _('Goodbye') }}", {}, "de", False),
+    ("gettext-variables", "{{ gettext('Hello %(name)s!', name=n) }}", {"n": "Ada"}, "de", False),
+    ("gettext-percent", "{{ gettext('100%% sure') }} {{ _('5%% more') }}", {}, "de", False),
+    ("ngettext", "{% for n in [1, 2] %}{{ ngettext('%(num)d message', '%(num)d messages', n) }};{% endfor %}", {}, "de", False),
+    ("ngettext-untranslated", "{% for n in [1, 2] %}{{ ngettext('%(num)d dog', '%(num)d dogs', n) }};{% endfor %}", {}, "de", False),
+    ("pgettext", "{{ pgettext('menu', 'Open') }} {{ pgettext('state', 'Open') }} {{ pgettext('other', 'Open') }}", {}, "de", False),
+    ("npgettext", "{% for n in [1, 2] %}{{ npgettext('mail', '%(num)d new', '%(num)d new', n) }};{% endfor %}", {}, "de", False),
+    ("gettext-in-set", "{% set t = _('Hello') %}{{ t | upper }} {{ t | length }}", {}, "de", False),
+    ("gettext-as-filter-arg", "{{ ['Hello', 'Open'] | map('string') | join(_('Hello')) }}", {}, "de", False),
+    ("gettext-no-catalog", "{{ _('Hello') }} {{ ngettext('%(num)d dog', '%(num)d dogs', 3) }} {{ pgettext('menu', 'Open') }}", {}, None, False),
+    ("trans-autoescape", "<p>{% trans name=n %}Hi <b>{{ name }}</b>{% endtrans %}</p>", {"n": "<i>&"}, "de", True),
+    ("trans-autoescape-untranslated", "<p>{% trans name=n %}Bye <b>{{ name }}</b> & co{% endtrans %}</p>", {"n": "<i>"}, "de", True),
+    ("trans-autoescape-plural", "{% trans count=n, user=u %}{{ user }} has {{ count }} apple{% pluralize %}{{ user }} has {{ count }} apples{% endtrans %}", {"n": 2, "u": "<Ada>"}, "de", True),
+    # Syntax errors: Jinja's line.
+    ("error-control-structure", "{% trans %}a{% if x %}b{% endif %}{% endtrans %}", {}, "de", False),
+    ("error-nested-trans", "{% trans %}a{% trans %}b{% endtrans %}", {}, "de", False),
+    ("error-unclosed", "x\n{% trans %}Hello\n", {}, "de", False),
+    ("error-attribute-in-body", "{% trans %}Hi {{ u.name }}{% endtrans %}", {}, "de", False),
+    ("error-filter-in-body", "{% trans %}Hi {{ name|upper }}{% endtrans %}", {}, "de", False),
+    ("error-pluralize-no-variables", "{% trans %}a{% pluralize %}b{% endtrans %}", {}, "de", False),
+    ("error-pluralize-unknown", "{% trans count=n %}{{ count }} a{% pluralize x %}b{% endtrans %}", {}, "de", False),
+    ("error-two-pluralize", "{% trans count=n %}a{% pluralize %}b{% pluralize %}c{% endtrans %}", {}, "de", False),
+    ("error-defined-twice", "\n{% trans a=1, a=2 %}{{ a }}{% endtrans %}", {}, "de", False),
+]
+
+
+def i18n_env(locale, autoescape):
+    env = jinja2.sandbox.SandboxedEnvironment(extensions=["jinja2.ext.i18n"], autoescape=autoescape)
+    env.install_gettext_translations(CatalogTranslations(locale), newstyle=True)
+    return env
+
+
+def gen_i18n():
+    out_dir = os.path.join(ROOT, "tests", "corpus", "i18n")
+    os.makedirs(out_dir, exist_ok=True)
+    lines = [";;; jinja2.ext.i18n corpus (newstyle gettext). Generated by tools/gen_corpus.py i18n",
+             f";;; ({versions()}). Do not edit: regenerate.", ""]
+    for locale, entries in I18N_CATALOGS.items():
+        es = []
+        for k, v, c in entries:
+            msgstr = sx_string(v) if isinstance(v, str) else sx(v)
+            es.append(f"({sx_string(k)} {msgstr}" + (f" :context {sx_string(c)}" if c else "") + ")")
+        lines.append(f"(:catalog {sx_string(locale)}\n :messages (" + "\n             ".join(es) + "))\n")
+    names = set()
+    for name, template, context, locale, autoescape in I18N_CASES:
+        assert name not in names, name
+        names.add(name)
+        try:
+            t = i18n_env(locale, autoescape).from_string(template)
+            kind, value = "expected", str(t.render(**context))
+        except jinja2.TemplateSyntaxError as e:
+            kind, value = "syntax-error", e.lineno
+        assert (kind == "syntax-error") == name.startswith("error-"), (name, kind, value)
+        lines.append(f"(:case {sx_string(name)}\n :locale {sx(locale)}\n :autoescape {sx(autoescape)}\n"
+                     f" :template {sx_string(template)}\n :context {sx(context)}\n :{kind} {sx(value)})\n")
+    with open(os.path.join(out_dir, "cases.sexp"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines))
+    print(f"i18n corpus: {len(I18N_CASES)} cases")
+
+
 # ---------------------------------------------------------------- chat corpus
 
 # Templates whose licence allows redistribution. Revisions are pinned.
@@ -1060,10 +1220,12 @@ def main():
         gen_jinja()
     elif what == "chat":
         gen_chat(CHAT_MODELS, os.path.join(ROOT, "tests", "corpus", "chat"), True)
+    elif what == "i18n":
+        gen_i18n()
     elif what == "gated":
         gen_chat(GATED_MODELS, sys.argv[2], False)
     else:
-        sys.exit(f"unknown corpus {what!r}: jinja, chat or gated DIR")
+        sys.exit(f"unknown corpus {what!r}: jinja, chat, i18n or gated DIR")
 
 
 if __name__ == "__main__":
