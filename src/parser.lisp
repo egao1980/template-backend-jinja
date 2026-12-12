@@ -24,6 +24,12 @@
 ;;;            text (comments and raw blocks included) is one (:text …);
 ;;;            empty text makes no op. Line breaks in text become "\n".
 ;;;
+;;; TEXT MAP   PARSE-TEMPLATE's second value (#19). For each (:text S …) op
+;;;            made, where its characters come from: TEXT-SEGMENTS gives
+;;;            ((OFFSET LINE COLUMN) …), one entry per source run merged
+;;;            into S, the first (0 . the op's position). The IR is
+;;;            unchanged; template-backend-html reads it for its positions.
+;;;
 ;;; RUNTIMES   Filter, test, method and global names are Jinja's plain
 ;;;            names in both runtimes: x | tojson is (:filter "tojson" …),
 ;;;            namespace(…) (:global "namespace" …), strftime_now(…)
@@ -238,6 +244,9 @@
 (defvar *syntax*)
 (defvar *name*)
 (defvar *line-starts*)
+
+(defvar *text-map* nil
+  "EQ hash table: each (:text ...) op made so far → its segments (TEXT-MAP).")
 (defvar *macro-names* '()
   "Names of every {% macro NAME %} of the source (a pre-scan, so calls before
 the definition and recursive calls lower as macro calls).")
@@ -382,21 +391,45 @@ and those of import, from and set tags (IMPORTS)."
     (values modules locals)))
 
 (defun %parse-jinja (syntax source name)
-  "The IR of SOURCE (a string) for SYNTAX (a JINJA-SYNTAX). NAME goes into
-conditions. See the file header."
+  "(values IR TEXT-MAP) of SOURCE (a string) for SYNTAX (a JINJA-SYNTAX). NAME
+goes into conditions. See the file header."
   (multiple-value-bind (tokens line-starts) (%lex syntax source)
     (multiple-value-bind (module-names local-names) (%scan-bound-names tokens)
       (let* ((*toks* tokens) (*ix* 0) (*syntax* syntax) (*name* name)
              (*line-starts* line-starts)
+             (*text-map* (make-hash-table :test 'eq))
              (*macro-names* (%scan-macro-names tokens))
              (*module-names* module-names) (*local-names* local-names) (*from-count* 0)
              (*visible-names* '())
              (*frames* '()) (*macros* '()) (*block-names* '()) (*extends* nil)
              (*nested* nil))
         (let ((body (%parse-body '() nil)))
-          `(:template (:syntax ,(jinja-syntax-keyword syntax)
-                               ,@(when *macros* `(:macros ,(reverse *macros*))))
-                      ,@(%lower-extends body)))))))
+          (values `(:template (:syntax ,(jinja-syntax-keyword syntax)
+                                       ,@(when *macros* `(:macros ,(reverse *macros*))))
+                              ,@(%lower-extends body))
+                  *text-map*))))))
+
+(defun %text-op (tok)
+  "The (:text ...) op of the :text token TOK, its segments in *TEXT-MAP*."
+  (let ((op (list :text (tok-value tok) (%at tok))))
+    (setf (gethash op *text-map*)
+          (loop for (text-offset . start) in (tok-segments tok)
+                collect (multiple-value-bind (line column)
+                            (%offset-position *line-starts* start)
+                          (list text-offset line column))))
+    op))
+
+(defun text-segments (text-map op)
+  "Where the characters of the (:text S (:at ...)) op OP come from: a list of
+(OFFSET LINE COLUMN), OFFSET ascending from 0. The character at OFFSET of S is
+at LINE and COLUMN of the source, and the ones after it follow on (a newline
+starts the next line) up to the next entry's OFFSET. TEXT-MAP is the second
+value of PARSE-TEMPLATE on a JINJA-SYNTAX. An op TEXT-MAP does not hold gives
+((0 LINE COLUMN)) from its own (:at LINE COLUMN), or NIL without one."
+  (or (and text-map (gethash op text-map))
+      (let ((at (car (last op))))
+        (and (consp op) (eq (car op) :text) (consp at) (eq (car at) :at)
+             (list (list 0 (second at) (third at)))))))
 
 ;;; ---- Bodies and statements ----
 
@@ -408,7 +441,7 @@ unclosed block, reported at OPEN."
     (loop
       (let ((tok (%cur)))
         (ecase (tok-kind tok)
-          (:text (%advance) (push (list :text (tok-value tok) (%at tok)) ops))
+          (:text (%advance) (push (%text-op tok) ops))
           (:var-begin
            (%advance)
            (let ((expr (%parse-tuple)))

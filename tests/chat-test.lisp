@@ -66,3 +66,77 @@
         (let ((dirs (chat-model-dirs (uiop:ensure-directory-pathname root))))
           (ok dirs "the gated directory holds rendered templates")
           (dolist (dir dirs) (run-chat-model dir))))))
+
+;;; Text positions (#19) over both corpora: every (:text ...) op of every
+;;; template that parses is in the text map, and each segment's run is the
+;;; source text found at its line and column.
+
+(defun source-lines (source)
+  "SOURCE's lines, \"\\r\\n\" and \"\\r\" read as line breaks (as Jinja)."
+  (let ((lines '()) (line (make-string-output-stream)) (i 0) (n (length source)))
+    (loop while (< i n)
+          do (let ((ch (char source i)))
+               (cond ((member ch '(#\Newline #\Return))
+                      (push (get-output-stream-string line) lines)
+                      (when (and (char= ch #\Return) (< (1+ i) n)
+                                 (char= (char source (1+ i)) #\Newline))
+                        (incf i)))
+                     (t (write-char ch line))))
+             (incf i))
+    (push (get-output-stream-string line) lines)
+    (coerce (nreverse lines) 'vector)))
+
+(defun source-run (lines line column count)
+  "COUNT characters of the source from LINE, COLUMN on, line breaks as #\\Newline."
+  (with-output-to-string (out)
+    (loop with l = (1- line) and c = (1- column)
+          repeat count
+          while (< l (length lines))
+          do (if (< c (length (aref lines l)))
+                 (progn (write-char (char (aref lines l) c) out) (incf c))
+                 (progn (write-char #\Newline out) (incf l) (setf c 0))))))
+
+(defun text-segment-problems (source syntax)
+  "Text ops of SOURCE whose segments do not match the source, as strings."
+  (multiple-value-bind (ir map)
+      (handler-case (tp:parse-template syntax source :name "t")
+        (tp:template-syntax-error () (return-from text-segment-problems nil)))
+    (let ((lines (source-lines source)) (problems '()))
+      (labels ((walk (x)
+                 (when (consp x)
+                   (if (and (eq (car x) :text) (stringp (second x)))
+                       (check x)
+                       (loop for tail on x while (consp tail) do (walk (car tail))))))
+               (check (op)
+                 (let ((text (second op)) (segments (gethash op map)))
+                   (if (or (null segments) (/= 0 (first (first segments))))
+                       (push (format nil "~S: no segments" text) problems)
+                       (loop for (seg next) on segments
+                             for start = (first seg)
+                             for end = (if next (first next) (length text))
+                             for want = (subseq text start end)
+                             for got = (source-run lines (second seg) (third seg) (- end start))
+                             unless (string= want got)
+                               do (push (format nil "~S at ~A:~A is ~S" want (second seg) (third seg) got)
+                                        problems))))))
+        (walk ir))
+      (nreverse problems))))
+
+(deftest text-segments-corpus
+  (testing "Jinja corpus"
+    (let ((bad '()) (n 0))
+      (dolist (file (jinja-corpus-files))
+        (dolist (form (read-forms file))
+          (destructuring-bind (&key ((:case name)) syntax template templates &allow-other-keys)
+              (cons :case (rest form))
+            (dolist (source (cons template (mapcar #'cdr (templates-alist templates))))
+              (when (stringp source)
+                (incf n)
+                (let ((p (text-segment-problems source (corpus-syntax syntax))))
+                  (when p (push (list name p) bad))))))))
+      (ok (> n 100) (format nil "~D templates" n))
+      (ok (null bad) (format nil "~S" bad))))
+  (testing "chat corpus"
+    (dolist (dir (chat-model-dirs (merge-pathnames "chat/" *corpus*)))
+      (let ((p (text-segment-problems (read-text (merge-pathnames "template.jinja" dir)) :hf-chat)))
+        (ok (null p) (format nil "~A: ~S" (car (last (pathname-directory dir))) p))))))

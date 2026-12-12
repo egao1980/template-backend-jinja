@@ -455,3 +455,37 @@
         (ok (equal (car (last for)) '(:at 1 1)) "for")
         (ok (equal (car (last (first (third for)))) '(:at 1 18)) "text in for")
         (ok (equal (car (last (second (third for)))) '(:at 2 1)) "set")))))
+
+(defun text-segments-of (source &optional (syntax :jinja))
+  "Each (:text …) op of SOURCE's top-level body (and of an if's first branch)
+with its segments: ((STRING SEGMENTS) …)."
+  (multiple-value-bind (ir map) (tp:parse-template syntax source :name "s")
+    (let ((out '()))
+      (labels ((walk (ops)
+                 (dolist (op ops)
+                   (case (car op)
+                     (:text (push (list (second op) (j:text-segments map op)) out))
+                     (:if (walk (third op)))))))
+        (walk (cddr ir)))
+      (nreverse out))))
+
+(deftest text-segments
+  (testing "merged text keeps one segment per source run (#19)"
+    (dolist (row `(("ab{# c~%d #}ef" (("abef" ((0 1 1) (2 2 5)))))
+                   ("x{% raw %}y{% endraw %}z" (("xyz" ((0 1 1) (1 1 11) (2 1 24)))))
+                   ("a  {#- c -#}  b" (("ab" ((0 1 1) (1 1 15)))))
+                   ("{% if x %}a{# #}b{% endif %}" (("ab" ((0 1 11) (1 1 17)))))
+                   ("{% if x %}~%  a{# c #}~%b{% endif %}" (("  ab" ((0 2 1) (3 3 1)))) :hf-chat)
+                   ("ab~%  {{ x }}" ((,(format nil "ab~%  ") ((0 1 1)))))))
+      (destructuring-bind (source expected &optional (syntax :jinja)) row
+        (let ((got (text-segments-of (format nil source) syntax)))
+          (ok (equal got expected) (format nil "~S: ~S" source got))))))
+  (testing "the first segment is the op's (:at …)"
+    (multiple-value-bind (ir map) (tp:parse-template :jinja (format nil "~%  a{# #}b"))
+      (let ((op (third ir)))
+        (ok (equal (first (j:text-segments map op)) (cons 0 (rest (car (last op)))))))))
+  (testing "an op the map does not hold: its (:at …), or NIL"
+    (let ((map (nth-value 1 (tp:parse-template :jinja "a"))))
+      (ok (equal (j:text-segments map '(:text "q" (:at 4 2))) '((0 4 2))))
+      (ok (null (j:text-segments map '(:value (:var "x") (:at 1 1)))))
+      (ok (null (j:text-segments map '(:text "q")))))))
