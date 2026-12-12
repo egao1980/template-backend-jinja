@@ -116,6 +116,8 @@
     (string "replace" "str.replace(old, new, count=-1)")
     (string "find" "str.find(sub)")
     (string "count" "str.count(sub)")
+    ((and sequence (not string)) "count" "list.count(x)")
+    (jinja-tuple "count" "tuple.count(x)")
     (string "join" "str.join(iterable)")
     (hash-table "items" "dict.items()")
     (hash-table "keys" "dict.keys()")

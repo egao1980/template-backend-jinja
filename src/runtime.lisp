@@ -669,14 +669,17 @@ the first match wins before a later non-str item is seen."
 (defpy %m-find "find" (s sub)
   (or (search (%check-string sub "sub") s) -1))
 (defpy %m-count "count" (s sub)
-  (let ((sub (%check-string sub "sub")))
-    (if (zerop (length sub))
-        (1+ (length s))
-        (loop with start = 0
-              for i = (search sub s :start2 start)
-              while i
-              count t
-              do (setf start (+ i (length sub)))))))
+  (if (stringp s)
+      (let ((sub (%check-string sub "sub")))
+        (if (zerop (length sub))
+            (1+ (length s))
+            (loop with start = 0
+                  for i = (search sub s :start2 start)
+                  while i
+                  count t
+                  do (setf start (+ i (length sub))))))
+      ;; list.count(x) / tuple.count(x): the items == x.
+      (count-if (lambda (item) (%py-eq item sub)) (%seq s))))
 (defpy %m-join "join" (s iterable)
   (let ((items (%py-items iterable)))
     (loop for item in items

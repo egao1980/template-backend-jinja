@@ -109,18 +109,29 @@
       limits
       (%merge-limits *default-limits* (%check-limits profile limits))))
 
-(defun %runtime-environment (runtime syntax args)
+(defun %runtime-environment (runtime syntax args &optional extra-globals)
+  "A template environment of RUNTIME's entries, EXTRA-GLOBALS (the i18n ones),
+then ARGS's own :filters / :globals; ARGS's :syntax beats SYNTAX."
   (destructuring-bind (&key filters globals limits (profile :untrusted) &allow-other-keys) args
     (apply #'template-protocol:make-template-environment
            :filters (append (runtime-entries runtime :filter) filters)
-           :globals (append (runtime-entries runtime :global) globals)
+           :globals (append (runtime-entries runtime :global) extra-globals globals)
            :limits (%environment-limits profile limits)
            (append args (list :syntax syntax :profile :untrusted
                               :undefined :shallow :emitter :text)))))
 
-(defun make-jinja-environment (&rest args &key &allow-other-keys)
-  "A template environment for Jinja (file header)."
-  (%runtime-environment :jinja :jinja args))
+(defun make-jinja-environment (&rest args &key i18n catalog &allow-other-keys)
+  "A template environment for Jinja (file header). I18N T: jinja2.ext.i18n
+(i18n.lisp), the default syntax a JINJA-SYNTAX with :I18N T, CATALOG an
+i18n-protocol MESSAGE-CATALOG (NIL: *MESSAGE-CATALOG* at render time)."
+  (check-type catalog (or null i18n-protocol:message-catalog))
+  (let ((args (loop for (key value) on args by #'cddr
+                    unless (member key '(:i18n :catalog))
+                      append (list key value))))
+    (if i18n
+        (%runtime-environment :jinja (make-instance 'jinja-syntax :i18n t) args
+                              (%i18n-globals catalog))
+        (%runtime-environment :jinja :jinja args))))
 
 (defun make-hf-chat-environment (&rest args &key &allow-other-keys)
   "The :hf-chat preset environment (file header)."

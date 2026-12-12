@@ -312,6 +312,25 @@ name. An include with context binds only the macros not shadowed here.")
   "Names a call lowers to (:global NAME ...): Jinja's globals and the
 :hf-chat runtime's. Any other name not local is (:call-name NAME (ARGS)).")
 
+;;; I18N (template-backend-jinja#21; only with JINJA-SYNTAX-I18N, else trans
+;;; is an unknown tag and _() a plain call; runtime: i18n.lisp)
+;;;   _('s', k=v) ...  a call of _ gettext ngettext pgettext npgettext that no
+;;;                    macro or local shadows: (:global NAME (:dict ("k" V')
+;;;                    ...) POSITIONAL' ...), the variables always first
+;;;   {% trans [C] [trimmed|notrimmed] [a[=E], ...] %}S[{% pluralize [a] %}P]{% endtrans %}
+;;;                    (:value (:global gettext|pgettext|ngettext|npgettext
+;;;                    (:dict VARS) [C] S' [P' N]) AT), no string filter;
+;;;                    S' / P' with % doubled and {{ a }} as %(a)s; VARS the
+;;;                    header's, then the body's free names; "num" left out
+;;;                    when it is the count (the global's default). A count
+;;;                    that is not a name or literal: (:let ((" trans" N'))
+;;;                    (:value ...) AT), N and its entry (:var " trans")
+;;;                    (Jinja's _trans: evaluated once).
+(defparameter +i18n-global-names+
+  '("_" "gettext" "ngettext" "pgettext" "npgettext")
+  "With an I18N syntax, a call of these names lowers to (:global NAME (:dict
+...) ...): the keyword arguments as one leading variables dict (i18n.lisp).")
+
 (defun %pos (tok)
   (%offset-position *line-starts* (tok-start tok)))
 
@@ -511,7 +530,8 @@ if body has none: its sets stay visible)."
     (unless (%name-p tok)
       (%fail tok "tag name expected"))
     (let ((name (tok-value tok)))
-      (cond ((string= name "if") (%advance) (%parse-if-rest begin begin))
+      (cond ((and (string= name "trans") (jinja-syntax-i18n *syntax*)) (%parse-trans begin))
+            ((string= name "if") (%advance) (%parse-if-rest begin begin))
             ((string= name "for") (%parse-for begin))
             ((string= name "set") (%parse-set begin))
             ((string= name "with") (%parse-with begin))
@@ -655,6 +675,129 @@ names (in parentheses or not) → a string or a list of strings."
                  (:let ,(mapcar (lambda (n h) `(,n (:var ,h))) names hidden) ,@body)
                  ,(%at begin))
           `(:let ,(mapcar (lambda (b) (list (car b) (cdr b))) bindings) ,@body ,(%at begin))))))
+
+(defun %trans-trim (s)
+  "Jinja's _trim_whitespace: strip S, then each whitespace run holding a
+newline (\\s*\\n\\s*) becomes one space."
+  (let ((s (%py-strip s nil)))
+    (with-output-to-string (out)
+      (let ((i 0) (n (length s)))
+        (loop while (< i n)
+              do (let ((c (char s i)))
+                   (if (%py-space-p c)
+                       (let ((end (or (position-if-not #'%py-space-p s :start i) n)))
+                         (if (find #\Newline s :start i :end end)
+                             (write-char #\Space out)
+                             (write-string s out :start i :end end))
+                         (setf i end))
+                       (progn (write-char c out) (incf i)))))))))
+
+(defun %parse-trans-block (allow-pluralize)
+  "Jinja's _parse_block: the body of a trans tag up to {% endtrans %} or (when
+ALLOW-PLURALIZE) {% pluralize %}, that name consumed. (values MSGID NAMES END):
+text with % doubled, {{ NAME }} as %(NAME)s, NAMES in first-use order."
+  (let ((out (make-string-output-stream)) (names '()))
+    (loop
+      (let ((tok (%cur)))
+        (case (tok-kind tok)
+          (:text
+           (%advance)
+           (loop for c across (tok-value tok)
+                 do (when (char= c #\%) (write-char c out))
+                    (write-char c out)))
+          (:var-begin
+           (%advance)
+           (let ((name (%expect-name)))
+             (pushnew name names :test #'string=)
+             (format out "%(~A)s" name)
+             (%expect-kind :var-end)))
+          (:block-begin
+           (%advance)
+           (let* ((ntok (%cur))
+                  (name (and (%name-p ntok) (tok-value ntok))))
+             (cond ((equal name "endtrans")
+                    (%advance)
+                    (return (values (get-output-stream-string out) (reverse names) name)))
+                   ((equal name "pluralize")
+                    (unless allow-pluralize
+                      (%fail ntok "a translatable section can have only one pluralize section"))
+                    (%advance)
+                    (return (values (get-output-stream-string out) (reverse names) name)))
+                   ((equal name "trans")
+                    (%fail ntok "trans blocks can't be nested; did you mean `endtrans`?"))
+                   (t
+                    (%fail ntok "control structures in translatable sections are not allowed; saw `~A`"
+                           (or name (%describe ntok)))))))
+          (:eof (%fail tok "unclosed translation block"))
+          (t (%fail tok "unexpected '~A'" (%describe tok))))))))
+
+(defun %parse-trans (begin)
+  "{% trans [CONTEXT] [trimmed|notrimmed] [NAME[=EXPR], ...] %}...[{% pluralize
+[NAME] %}...]{% endtrans %} (I18N; jinja2.ext InternationalizationExtension):
+(:value (:global gettext|ngettext|pgettext|npgettext (:dict VARS) ...) AT), in
+a (:let ((\" trans\" COUNT)) ...) when the count is an expression (evaluated
+once, Jinja's _trans). Up to the closing tag's %}."
+  (let ((trans-tok (%advance))
+        (context nil) (trimmed :unset) (vars '()) (count nil) (count-name nil) (hoist nil))
+    (when (eq (tok-kind (%cur)) :string)
+      (setf context (tok-value (%advance))))
+    (loop until (eq (tok-kind (%cur)) :block-end)
+          do (when vars (%expect-op ","))
+             (when (%accept-op ":") (loop-finish))
+             (let* ((tok (%cur))
+                    (name (%expect-name))
+                    (expr nil))
+               (when (assoc name vars :test #'string=)
+                 (%fail tok "translatable variable '~A' defined twice." name))
+               (cond ((%accept-op "=") (setf expr (%parse-expression)))
+                     ((and (eq trimmed :unset)
+                           (member name '("trimmed" "notrimmed") :test #'string=))
+                      (setf trimmed (string= name "trimmed")))
+                     (t (setf expr `(:var ,name))))
+               (when expr
+                 (when (null count)
+                   (unless (or (atom expr) (eq (car expr) :var))
+                     (setf hoist expr expr '(:var " trans")))
+                   (setf count expr count-name name))
+                 (setf vars (append vars (list (cons name expr)))))))
+    (%expect-kind :block-end)
+    (multiple-value-bind (singular singular-names end) (%parse-trans-block t)
+      (when (and singular-names (null count))
+        (setf count `(:var ,(first singular-names)) count-name (first singular-names)))
+      (let ((plural nil) (plural-names '()) (have-plural (string= end "pluralize")))
+        (when have-plural
+          (unless (eq (tok-kind (%cur)) :block-end)
+            (let* ((tok (%cur))
+                   (name (%expect-name))
+                   (entry (assoc name vars :test #'string=)))
+              (unless entry
+                (%fail tok "unknown variable '~A' for pluralization" name))
+              (setf count (cdr entry) count-name name)))
+          (%expect-kind :block-end)
+          (multiple-value-setq (plural plural-names) (%parse-trans-block nil)))
+        (dolist (name (append singular-names plural-names))
+          (unless (assoc name vars :test #'string=)
+            (setf vars (append vars (list (cons name `(:var ,name)))))))
+        (when (and have-plural (null count))
+          (%fail trans-tok "pluralize without variables"))
+        (when (eq trimmed t)
+          (setf singular (%trans-trim singular))
+          (when plural (setf plural (%trans-trim plural))))
+        (let* ((num-called-num (and have-plural (equal count-name "num")))
+               (function (if context
+                             (if have-plural "npgettext" "pgettext")
+                             (if have-plural "ngettext" "gettext")))
+               (dict `(:dict ,@(loop for (k . v) in vars
+                                     unless (and num-called-num (string= k "num"))
+                                       collect (list k v))))
+               (op `(:value (:global ,function ,dict
+                                     ,@(and context (list context))
+                                     ,singular
+                                     ,@(and have-plural (list plural count)))
+                            ,(%at begin))))
+          (if hoist
+              `(:let ((" trans" ,hoist)) ,op ,(%at begin))
+              op))))))
 
 (defun %parse-signature ()
   "( NAME [= DEFAULT], ... ) → parameters, each a string or (STRING DEFAULT)."
@@ -1150,7 +1293,15 @@ global."
          `(:call-expr ,callee ,args))
         (t
          (let ((n (second callee)))
-           (cond ((member n *macro-names* :test #'string=) `(:call-expr ,n ,args))
+           (cond ((and (jinja-syntax-i18n *syntax*)
+                       (member n +i18n-global-names+ :test #'string=)
+                       (not (member n *local-names* :test #'string=))
+                       (not (member n *macro-names* :test #'string=)))
+                  ;; I18N: the keyword arguments as one leading variables dict (i18n.lisp).
+                  `(:global ,n (:dict ,@(loop for (nil k v) in (remove-if-not #'%kw-p args)
+                                             collect (list k v)))
+                            ,@(remove-if #'%kw-p args)))
+                 ((member n *macro-names* :test #'string=) `(:call-expr ,n ,args))
                  ((and (string= n "caller") (member :macro *frames*))
                   `(:call-expr "caller" ,args))
                  ((and (string= n "super") (null args) (%innermost-block-p))
