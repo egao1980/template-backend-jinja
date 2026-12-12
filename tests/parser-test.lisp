@@ -183,9 +183,12 @@
      ("x | tojson(indent=2)" ,(s `(:filter "tojson" ,(v "x") (:kw "indent" 2))))
      ("ns._x" ,(s `(:get ,(v "ns") "_x")))
      ("ns['_x']" ,(s `(:get ,(v "ns") "_x")) :hf-chat)
-     ("caller()" ,(s '(:global "caller")))
-     ("loop(xs)" ,(s `(:global "loop" ,(v "xs"))))
-     ("unknown(1)" ,(s '(:global "unknown" 1))))))
+     ;; A name the parser does not know as a global: the variable, then the
+     ;; environment's global (template-protocol 0.7.0 :call-name).
+     ("caller()" ,(s '(:call-name "caller" ())))
+     ("loop(xs)" ,(s `(:call-name "loop" (,(v "xs")))))
+     ("unknown(1)" ,(s '(:call-name "unknown" (1))))
+     ("unknown(1, a=2)" ,(s '(:call-name "unknown" (1 (:kw "a" 2))))))))
 
 (deftest if-statements
   (check-table
@@ -367,15 +370,15 @@
   (check-table
    `(("{% block b %}B{% endblock %}" ((:block "b" :scoped nil (:text "B"))))
      ("{% block b scoped %}B{% endblock b %}" ((:block "b" (:text "B"))))
-     ;; No extends: the own body is the last definition, super() is undefined.
+     ;; No extends: the core signals the undefined (template-protocol 0.7.0).
      ("{% block b %}{{ super() }}{% endblock %}"
-      ((:block "b" :scoped nil (:call (:get (:dict) "b") ()))))
+      ((:block "b" :scoped nil (:call-super))))
      ("{% block b %}{{ super() | upper }}{% endblock %}"
       ((:block "b" :scoped nil
-               (:value ,(s '(:filter "upper" (:call-expr (:get (:dict) "b") ())))))))
+               (:value ,(s '(:filter "upper" (:capture (:call-super))))))))
      ("{% extends 'p' %}{% block b %}{{ super() | upper }}{% endblock %}"
       ((:include "p" :blocks (("b" (:value ,(s '(:filter "upper" (:capture (:call-super))))))))))
-     ("{{ super() }}" ((:value ,(s '(:global "super")))))
+     ("{{ super() }}" ((:value ,(s '(:call-name "super" ())))))
      ("{% block t %}T{% endblock %}{{ self.t() }}"
       ((:block "t" :scoped nil (:text "T")) (:block-ref "t")))
      ("{{ self.t() | lower }}{% block t %}T{% endblock %}"
@@ -390,6 +393,30 @@
       ((:let (("m" (:macro "m"))) (:include "i" :inherit-blocks nil))))
      ("{% macro m() %}M{% endmacro %}{% include 'i' without context %}"
       ((:include "i" :with-context nil)))
+     ;; Inside a for (no macro or block between): the loop is hidden.
+     ("{% for x in xs %}{% include 'i' %}{% endfor %}"
+      ((:for ("x" ,(v "xs")) ((:include "i" :inherit-blocks nil :hide ("loop"))))))
+     ("{% for x in xs %}{% if x %}{% include 'i' %}{% endif %}{% else %}{% include 'i' %}{% endfor %}"
+      ((:for ("x" ,(v "xs"))
+             ((:if ,(v "x") ((:include "i" :inherit-blocks nil :hide ("loop")))))
+        :else ((:include "i" :inherit-blocks nil :hide ("loop"))))))
+     ("{% for x in xs %}{% include 'i' without context %}{% endfor %}"
+      ((:for ("x" ,(v "xs")) ((:include "i" :with-context nil)))))
+     ("{% for x in xs %}{% block b scoped %}{% include 'i' %}{% endblock %}{% endfor %}"
+      ((:for ("x" ,(v "xs")) ((:block "b" (:include "i" :inherit-blocks nil))))))
+     ;; A visible local wins over a macro of the same name.
+     ("{% macro m() %}M{% endmacro %}{% for m in xs %}{% include 'i' %}{% endfor %}"
+      ((:for ("m" ,(v "xs")) ((:include "i" :inherit-blocks nil :hide ("loop"))))))
+     ("{% macro m() %}M{% endmacro %}{% set m = 1 %}{% include 'i' %}"
+      ((:set "m" 1) (:include "i" :inherit-blocks nil)))
+     ("{% set m = 1 %}{% macro m() %}M{% endmacro %}{% include 'i' %}"
+      ((:set "m" 1) (:let (("m" (:macro "m"))) (:include "i" :inherit-blocks nil))))
+     ("{% for x in xs %}{% import 'f' as f with context %}{% import 'f' as g %}{% endfor %}"
+      ((:for ("x" ,(v "xs")) ((:set "f" (:import "f" :with-context t :hide ("loop")))
+                              (:set "g" (:import "f"))))))
+     ("{% for x in xs %}{% from 'f' import a with context %}{% endfor %}"
+      ((:for ("x" ,(v "xs")) ((:set " m1" (:import "f" :with-context t :hide ("loop")))
+                              (:set "a" (:get ,(v " m1") "a"))))))
      ("{% include ['a', 'b'] %}" ((:include (:list "a" "b") :inherit-blocks nil)))
      ("pre{% extends 'p' %}x{{ y }}{% set z = 1 %}{% block b %}B{% endblock %}"
       ((:text "pre") (:set "z" 1) (:include "p" :blocks (("b" (:text "B"))))))

@@ -50,7 +50,7 @@
       (testing (pathname-name file)
         (dolist (form (read-forms file))
           (run-jinja-case (rest form)))))
-    (ok (= (length *gaps*) 1) "one known gap (template-protocol#31)")))
+    (ok (null *gaps*) (format nil "no known gaps, got ~S" *gaps*))))
 
 (defun find-jinja-case (group name)
   (let ((form (find name (read-forms (merge-pathnames (format nil "jinja/~A.sexp" group) *corpus*))

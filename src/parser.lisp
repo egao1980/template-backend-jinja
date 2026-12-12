@@ -84,13 +84,20 @@
 ;;;   caller(args)   inside a macro body: (:call-expr "caller" (ARGS')).
 ;;;   loop(x)        inside the body or else of a recursive for, with no
 ;;;                  macro between: (:recurse X').
-;;;   g(args)        any other call: (:global "g" ARGS...). For
-;;;                  "namespace" and "dict" the keyword arguments become one
-;;;                  last positional (:dict ("k" V)...) argument (their names
-;;;                  are user data, never keywords): namespace(a=1) →
-;;;                  (:global "namespace" (:dict ("a" 1))). An unknown g is
-;;;                  left to the validator (forbidden), so are caller()
-;;;                  outside a macro and loop() outside a recursive for.
+;;;   g(args)        g a known global (range, dict, namespace, tuple,
+;;;                  raise_exception, strftime_now, lipsum, cycler, joiner):
+;;;                  (:global "g" ARGS...). For "namespace" and "dict" the
+;;;                  keyword arguments become one last positional
+;;;                  (:dict ("k" V)...) argument (their names are user data,
+;;;                  never keywords): namespace(a=1) →
+;;;                  (:global "namespace" (:dict ("a" 1))).
+;;;   n(args)        any other name, not local (template-protocol 0.7.0):
+;;;                  (:call-name "n" (ARGS')): the variable n (a macro an
+;;;                  includer passes), else the environment's global n, else
+;;;                  TEMPLATE-UNDEFINED-ERROR naming n. So are caller()
+;;;                  outside a macro, super() outside a block and loop(x)
+;;;                  outside a recursive for. A call block on such a name is
+;;;                  (:call (:var "n") …).
 ;;;
 ;;; STATEMENTS
 ;;;   {% if A %}X{% elif B %}Y{% else %}Z{% endif %}
@@ -171,18 +178,22 @@
 ;;;                  A name is defined once (else a syntax error at the
 ;;;                  second tag). required is accepted, not checked.
 ;;;   super()        inside a block body (no macro between): (:call-super) as
-;;;                  a whole output, (:capture (:call-super)) elsewhere. In a
-;;;                  template without extends the own body is the last
-;;;                  definition, so super() there is Jinja's UndefinedError:
-;;;                  (:call (:get (:dict) "b") ()) / (:call-expr …), a
-;;;                  TEMPLATE-UNDEFINED-ERROR naming the block. Outside a
-;;;                  block it is the global "super" (refused).
+;;;                  a whole output, (:capture (:call-super)) elsewhere. With
+;;;                  no parent block (a template without extends, the root's
+;;;                  own body) template-protocol 0.7.0 signals
+;;;                  TEMPLATE-UNDEFINED-ERROR naming the block, as Jinja.
+;;;                  Outside a block: (:call-name "super" ()), undefined.
 ;;;   self.b()       (:block-ref "b"); in an expression (:capture (:block-ref "b")).
 ;;;   {% include E [ignore missing] [with context | without context] %}
 ;;;                  (:include E' [:ignore-missing t] :inherit-blocks nil):
 ;;;                  an included template's blocks are its own. With
 ;;;                  context and macros defined before the tag:
-;;;                  (:let (("m" (:macro "m"))...) (:include …)). without
+;;;                  (:let (("m" (:macro "m"))...) (:include …)), only the
+;;;                  macros no visible local shadows (a for target, a macro
+;;;                  or caller parameter, a set, import or from target made
+;;;                  after the macro: the local wins, as in Jinja). Inside a
+;;;                  for (no macro or block between) it gets :hide ("loop"):
+;;;                  Jinja never passes the loop to an include. Without
 ;;;                  context: (:include E' [:ignore-missing t] :with-context nil).
 ;;;                  E a name, a variable or a list (the first one found).
 ;;;   {% extends E %}  E any expression (0.4.0: a variable, a list: the first
@@ -198,7 +209,10 @@
 ;;; IMPORTS (template-backend-jinja#11; template-protocol 0.5.0 :import,
 ;;; :macro, callee expressions).
 ;;;   {% import E as m [with context | without context] %}
-;;;                  (:set "m" (:import E' [:with-context t]))
+;;;                  (:set "m" (:import E' [:with-context t])); with context
+;;;                  inside a for (no macro or block between) also
+;;;                  :hide ("loop") (template-protocol 0.7.0), as Jinja;
+;;;                  from alike.
 ;;;   {% from E import a as b, c [with context | without context] %}
 ;;;                  (:set " mN" (:import E' …)) (:set "b" (:get (:var " mN")
 ;;;                  "a")) (:set "c" (:get (:var " mN") "c")); " mN" a hidden
@@ -252,6 +266,18 @@ scope.")
 
 (defvar *from-count* 0
   "From tags lowered so far: the N of their hidden module names.")
+
+(defvar *visible-names* '()
+  "Local names bound at the current point of the parse, innermost first: for
+targets, macro and caller parameters, and the targets of set, import and from
+tags parsed so far in the enclosing scopes. A macro definition rebinds its
+name. An include with context binds only the macros not shadowed here.")
+
+(defparameter +parser-globals+
+  '("range" "dict" "namespace" "tuple" "raise_exception" "strftime_now"
+    "lipsum" "cycler" "joiner")
+  "Names a call lowers to (:global NAME ...): Jinja's globals and the
+:hf-chat runtime's. Any other name not local is (:call-name NAME (ARGS)).")
 
 (defun %pos (tok)
   (%offset-position *line-starts* (tok-start tok)))
@@ -364,13 +390,13 @@ conditions. See the file header."
              (*line-starts* line-starts)
              (*macro-names* (%scan-macro-names tokens))
              (*module-names* module-names) (*local-names* local-names) (*from-count* 0)
+             (*visible-names* '())
              (*frames* '()) (*macros* '()) (*block-names* '()) (*extends* nil)
              (*nested* nil))
-        (let* ((body (%parse-body '() nil))
-               (template `(:template (:syntax ,(jinja-syntax-keyword syntax)
-                                              ,@(when *macros* `(:macros ,(reverse *macros*))))
-                                     ,@(%lower-extends body))))
-          (if *extends* template (%lower-orphan-super template)))))))
+        (let ((body (%parse-body '() nil)))
+          `(:template (:syntax ,(jinja-syntax-keyword syntax)
+                               ,@(when *macros* `(:macros ,(reverse *macros*))))
+                      ,@(%lower-extends body)))))))
 
 ;;; ---- Bodies and statements ----
 
@@ -409,12 +435,17 @@ unclosed block, reported at OPEN."
            (%fail tok "unexpected '~A'" (%describe tok))))))))
 
 (defun %parse-statements (end-names open &optional frame)
-  "The rest of a tag (its %}) and the body up to END-NAMES, with FRAME pushed."
+  "The rest of a tag (its %}) and the body up to END-NAMES, with FRAME pushed.
+A body with a FRAME is a scope: names it binds are not visible after it (an
+if body has none: its sets stay visible)."
   (%accept-op ":")
   (%expect-kind :block-end)
   (let ((*frames* (if frame (cons frame *frames*) *frames*))
         (*nested* t))
-    (%parse-body end-names open)))
+    (if frame
+        (let ((*visible-names* *visible-names*))
+          (%parse-body end-names open))
+        (%parse-body end-names open))))
 
 (defun %parse-statement (begin)
   "The statement after the BEGIN token: an op, or NIL (a macro definition)."
@@ -494,9 +525,11 @@ names (in parentheses or not) → a string or a list of strings."
     (%expect-name "in")
     (let* ((iter (%parse-tuple :condexpr nil :extra-end "recursive"))
            (filter (when (%accept-name "if") (%parse-expression)))
-           (recursive (and (%accept-name "recursive") t)))
+           (recursive (and (%accept-name "recursive") t))
+           (names (if (stringp targets) (list targets) targets)))
       (multiple-value-bind (body end)
-          (let ((*local-names* (append (if (stringp targets) (list targets) targets) *local-names*)))
+          (let ((*local-names* (append names *local-names*))
+                (*visible-names* (append names *visible-names*)))
             (%parse-statements '("endfor" "else") begin (list :for recursive)))
         (let ((else (when (string= end "else")
                       (%parse-statements '("endfor") begin (list :for-else recursive)))))
@@ -518,6 +551,8 @@ names (in parentheses or not) → a string or a list of strings."
            (unless (stringp target)
              (%fail tok "tuple targets in set are not supported"))))
     (flet ((make (expr)
+             (unless attr
+               (push target *visible-names*))
              (if attr
                  `(:set-attr (:var ,target) ,attr ,expr ,(%at begin))
                  `(:set ,target ,expr ,(%at begin)))))
@@ -546,9 +581,12 @@ names (in parentheses or not) → a string or a list of strings."
   (%advance)
   (let* ((name (%expect-name))
          (params (%parse-signature))
-         (body (let ((*local-names* (append (mapcar #'%param-name params) *local-names*)))
+         (body (let ((*local-names* (append (mapcar #'%param-name params) *local-names*))
+                     (*visible-names* (append (mapcar #'%param-name params) *visible-names*)))
                  (%parse-statements '("endmacro") begin :macro))))
     (push `(,name ,params ,@body) *macros*)
+    ;; The macro is now the value of NAME (it rebinds a set made before).
+    (setf *visible-names* (remove name *visible-names* :test #'string=))
     nil))
 
 (defun %parse-call-block (begin)
@@ -558,8 +596,12 @@ names (in parentheses or not) → a string or a list of strings."
     (multiple-value-bind (name args)
         (cond ((and (consp call) (eq (car call) :call-expr)) (values (second call) (third call)))
               ((and (consp call) (eq (car call) :global)) (values (second call) (cddr call)))
+              ;; A name not known here: its value (a macro the includer passes).
+              ((and (consp call) (eq (car call) :call-name))
+               (values `(:var ,(second call)) (third call)))
               (t (%fail begin "expected call")))
-      (let ((body (let ((*local-names* (append (mapcar #'%param-name params) *local-names*)))
+      (let ((body (let ((*local-names* (append (mapcar #'%param-name params) *local-names*))
+                        (*visible-names* (append (mapcar #'%param-name params) *visible-names*)))
                     (%parse-statements '("endcall") begin :call-body))))
         `(:call ,name ,args :caller ,body
                 ,@(when params `(:caller-params ,params))
@@ -587,6 +629,15 @@ names (in parentheses or not) → a string or a list of strings."
     (setf *extends* t)
     `(:%extends ,parent ,(%at begin))))
 
+(defun %hide-loop-options ()
+  "(:hide (\"loop\")) inside a for (no macro or block between), else NIL:
+an include or import with context never sees the loop of an enclosing for."
+  (dolist (f *frames* nil)
+    (cond ((eq f :macro) (return nil))
+          ((and (consp f) (eq (car f) :block)) (return nil))
+          ((and (consp f) (member (car f) '(:for :for-else)))
+           (return '(:hide ("loop")))))))
+
 (defun %parse-include (begin)
   (%advance)
   (let ((name (%parse-expression))
@@ -601,23 +652,27 @@ names (in parentheses or not) → a string or a list of strings."
         (setf with-context (string= (tok-value tok) "with"))))
     (let ((include `(:include ,name ,@(when ignore-missing '(:ignore-missing t))
                               ,@(if with-context
-                                    '(:inherit-blocks nil)
+                                    `(:inherit-blocks nil ,@(%hide-loop-options))
                                     '(:with-context nil))
-                              ,(%at begin))))
-      ;; With context the included template sees the macros defined so far.
-      (if (and with-context *macros*)
-          `(:let ,(loop for (m) in (reverse *macros*)
-                        collect `(,m (:macro ,m)))
-                 ,include)
+                              ,(%at begin)))
+          ;; With context the included template sees the macros defined so
+          ;; far, unless a visible local of the same name shadows one.
+          (macros (when with-context
+                    (loop for (m) in (reverse *macros*)
+                          unless (member m *visible-names* :test #'string=)
+                            collect m))))
+      (if macros
+          `(:let ,(loop for m in macros collect `(,m (:macro ,m))) ,include)
           include))))
 
 (defun %parse-import-context ()
-  "[with context | without context] → :with-context options."
+  "[with context | without context] → :with-context options (and :hide of
+the loop inside a for)."
   (when (and (%name-p (%cur) "with" "without") (%name-p (%look) "context"))
     (let ((tok (%advance)))
       (%advance)
       (when (string= (tok-value tok) "with")
-        '(:with-context t)))))
+        `(:with-context t ,@(%hide-loop-options))))))
 
 (defun %parse-import (begin)
   (%advance)
@@ -625,6 +680,7 @@ names (in parentheses or not) → a string or a list of strings."
     (%expect-name "as")
     (let* ((target (%expect-name))
            (options (%parse-import-context)))
+      (push target *visible-names*)
       `(:set ,target (:import ,template ,@options) ,(%at begin)))))
 
 (defun %parse-from (begin)
@@ -652,6 +708,7 @@ names (in parentheses or not) → a string or a list of strings."
         (return)))
     (let ((module (format nil " m~D" (incf *from-count*)))
           (at (%at begin)))
+      (loop for (nil . alias) in names do (push alias *visible-names*))
       `(:%ops (:set ,module (:import ,template ,@options) ,at)
               ,@(loop for (name . alias) in (nreverse names)
                       collect `(:set ,alias (:get (:var ,module) ,name) ,at))))))
@@ -690,21 +747,6 @@ and scope option removed."
               ,@(remove-if-not (lambda (op) (member (car op) '(:set :set-attr)))
                                (nthcdr (1+ at) body))
               (:include ,parent ,@(when overrides `(:blocks ,overrides)) ,position)))))))
-
-(defun %lower-orphan-super (form &optional block)
-  "FORM, a template without {% extends %}, with each super() of a block body
-(BLOCK the innermost block's name) lowered to a call of an undefined named
-after the block: the template's own body is the last definition of its
-blocks, so Jinja raises UndefinedError (no parent block) there."
-  (cond ((atom form) form)
-        ((and (eq (car form) :capture) (equal (cdr form) '((:call-super))))
-         `(:call-expr (:get (:dict) ,block) ()))
-        ((eq (car form) :call-super)
-         `(:call (:get (:dict) ,block) () ,@(cdr form)))
-        ((and (eq (car form) :block) (stringp (second form)))
-         (list* :block (second form)
-                (mapcar (lambda (x) (%lower-orphan-super x (second form))) (cddr form))))
-        (t (mapcar (lambda (x) (%lower-orphan-super x block)) form))))
 
 (defun %innermost-block-p ()
   "Is the parse inside a {% block %} body, with no macro between?"
@@ -1009,7 +1051,11 @@ global."
                     `(:global ,n ,@(remove-if #'%kw-p args)
                               ,@(when kws
                                   `((:dict ,@(loop for (nil k v) in kws collect (list k v))))))))
-                 (t `(:global ,n ,@args)))))))
+                 ((member n +parser-globals+ :test #'string=)
+                  `(:global ,n ,@args))
+                 ;; Not local, not a known global: the variable (a macro an
+                 ;; includer passes), else the environment's global.
+                 (t `(:call-name ,n ,args)))))))
 
 (defun %parse-filter-specs ()
   "| NAME [(ARGS)] ... → ((NAME . ARGS) ...)."
