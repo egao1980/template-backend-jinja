@@ -72,6 +72,10 @@ table in order, #(...) a vector, :true T, :false NIL, :null :null."
     (loop for (k val) on keys-and-values by #'cddr do (setf (gethash k h) val))
     h))
 
+(defun templates-alist (x)
+  "Corpus :templates, (:dict (NAME SOURCE)...), as an alist for a string loader."
+  (loop for (name source) in (rest x) collect (cons name source)))
+
 ;;; ---- corpus files ----
 
 (defparameter *corpus*
@@ -108,28 +112,32 @@ syntax designator."
 (defun hf-chat-p (syntax)
   (or (eq syntax :hf-chat) (typep syntax 'j:hf-chat-syntax)))
 
-(defun render-in (mode source context &key (syntax :jinja))
+(defun render-in (mode source context &key (syntax :jinja) templates)
   "Render SOURCE over CONTEXT in compile MODE with a fresh environment of
-SYNTAX's kind (MAKE-HF-CHAT-ENVIRONMENT or MAKE-JINJA-ENVIRONMENT)."
+SYNTAX's kind (MAKE-HF-CHAT-ENVIRONMENT or MAKE-JINJA-ENVIRONMENT).
+TEMPLATES, an alist (name . source), is the environment's loader."
   (let ((tp:*template-compile-mode* mode)
-        (j:*strftime-now* +fixed-now+))
+        (j:*strftime-now* +fixed-now+)
+        (loader (tp:make-string-loader templates)))
     (tp:render-template
      (tp:compile-template source :syntax syntax
                                  :env (if (hf-chat-p syntax)
-                                          (j:make-hf-chat-environment :cache nil)
-                                          (j:make-jinja-environment :cache nil)))
+                                          (j:make-hf-chat-environment :cache nil :loader loader)
+                                          (j:make-jinja-environment :cache nil :loader loader)))
      context)))
 
 (defun outcome (thunk)
   "Run THUNK: (:expected string), (:error message) for a render error,
 (:syntax-error line column) for a syntax error, (:undefined-error name) for
-an access into an undefined value (NAME the name it stands for), or
-(:other condition)."
+an access into an undefined value (NAME the name it stands for),
+(:not-found name) for a missing template, or (:other condition)."
   (handler-case (list :expected (funcall thunk))
     (tp:template-syntax-error (c)
       (list :syntax-error (tp:template-error-line c) (tp:template-error-column c)))
     (tp:template-undefined-error (c)
       (list :undefined-error (tp:template-error-variable c)))
+    (tp:template-not-found (c)
+      (list :not-found (tp:template-error-name c)))
     (tp:template-render-error (c)
       (list :error (tp:template-error-message c)))
     (error (c) (list :other (princ-to-string c)))))
@@ -139,10 +147,13 @@ an access into an undefined value (NAME the name it stands for), or
 on its line. A :compile-error (Python refused the code Jinja generated, so
 the template cannot be compiled; VALUE is Python's message and its line is
 not the template's) matches any syntax error: the line and column are
-error-test.lisp's."
+error-test.lisp's. A :not-found (VALUE the names Jinja tried) matches a
+missing template named among them."
   (case kind
     (:syntax-error (and (eq (first outcome) :syntax-error)
                         (eql (second outcome) value)))
     (:compile-error (eq (first outcome) :syntax-error))
+    (:not-found (and (eq (first outcome) :not-found)
+                     (find (second outcome) value :test #'equal)))
     (t (and (eq (first outcome) kind)
             (equal (second outcome) value)))))

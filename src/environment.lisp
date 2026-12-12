@@ -10,7 +10,8 @@
 ;;;   (registry.lisp, RUNTIMES); ARGS (MAKE-TEMPLATE-ENVIRONMENT's keys)
 ;;;   override. :FILTERS / :GLOBALS / :TESTS / :METHODS in ARGS are
 ;;;   registered after the runtime's entries, so a same-named one replaces
-;;;   the runtime's.
+;;;   the runtime's. :LOADER (template-protocol 0.3.0) gives the templates
+;;;   that {% extends %} and {% include %} reach (parser.lisp, INHERITANCE).
 ;;;   Limits: see LIMITS below.
 ;;; MAKE-HF-CHAT-ENVIRONMENT &rest args → the same with syntax :hf-chat and
 ;;;   the :hf-chat runtime's entries (transformers' tojson, namespace,
@@ -49,6 +50,9 @@
 ;;;                              str.join, indent, replace, sum, tojson's
 ;;;                              indent (checked before building it)
 ;;;   :integer-digits 4300       digits of an integer built by "*" or "**"
+;;;   :include-depth 64          nesting of include and extends (0.3.0; a
+;;;                              template including itself stops here, not
+;;;                              on the control stack)
 ;;; Crossing one signals TEMPLATE-LIMIT-EXCEEDED (limit and value as slots);
 ;;; CONTINUE lifts that limit for the rest of the render. The 15 committed
 ;;; chat templates and the Jinja corpus need at most 25 loop iterations,
@@ -77,7 +81,7 @@
 
 (defvar *default-limits*
   '(:loop-iterations 100000 :recursion 64 :output-size 16000000
-    :value-size 16000000 :integer-digits 4300)
+    :value-size 16000000 :integer-digits 4300 :include-depth 64)
   "The limits of an untrusted Jinja or :hf-chat environment (file header).")
 
 (defun %check-limits (profile limits)

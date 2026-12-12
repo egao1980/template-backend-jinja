@@ -363,6 +363,44 @@
         ((:call "w" () :caller ((:value ,(s (v "a"))) (:value ,(s (v "b"))))
                        :caller-params ("a" ("b" 5)))))))))
 
+(deftest inheritance-and-include
+  (check-table
+   `(("{% block b %}B{% endblock %}" ((:block "b" (:text "B"))))
+     ("{% block b scoped %}B{% endblock b %}" ((:block "b" (:text "B"))))
+     ("{% block b %}{{ super() }}{% endblock %}" ((:block "b" (:call-super))))
+     ("{% block b %}{{ super() | upper }}{% endblock %}"
+      ((:block "b" (:value ,(s '(:filter "upper" (:capture (:call-super))))))))
+     ("{{ super() }}" ((:value ,(s '(:global "super")))))
+     ("{% block t %}T{% endblock %}{{ self.t() }}"
+      ((:block "t" (:text "T")) (:block "t" (:text "T"))))
+     ("{{ self.t() | lower }}{% block t %}T{% endblock %}"
+      ((:value ,(s '(:filter "lower" (:capture (:block "t" (:text "T"))))))
+       (:block "t" (:text "T"))))
+     ("{{ self.x() }}" ((:block "x")))
+     ("{% include 'i' %}" ((:include "i")))
+     ("{% include n ignore missing with context %}" ((:include ,(v "n") :ignore-missing t)))
+     ("{% include ['a', 'b'] %}" ((:include (:list "a" "b"))))
+     ("pre{% extends 'p' %}x{{ y }}{% set z = 1 %}{% block b %}B{% endblock %}"
+      ((:text "pre") (:set "z" 1) (:include "p" :blocks (("b" (:text "B"))))))
+     ("{% extends 'p' %}" ((:include "p")))
+     ("{% extends 'p' %}{% block o %}<{% block i %}I{% endblock %}>{% endblock %}"
+      ((:include "p" :blocks (("o" (:text "<") (:block "i" (:text "I")) (:text ">"))
+                              ("i" (:text "I")))))))))
+
+(deftest inheritance-syntax-errors
+  (dolist (row '(("{% extends 'p' %}{% extends 'p' %}" 1 18)
+                 ("{% extends name %}" 1 12)
+                 ("{% if c %}{% extends 'p' %}{% endif %}" 1 11)
+                 ("{% include 'i' without context %}" 1 16)
+                 ("{% block a %}{% endblock %}{% block a %}{% endblock %}" 1 28)))
+    (destructuring-bind (source line column) row
+      (let ((c (handler-case (progn (tp:parse-template :jinja source :name "t") nil)
+                 (tp:template-syntax-error (c) c))))
+        (ok (and c (eql (tp:template-error-line c) line)
+                 (eql (tp:template-error-column c) column))
+            (format nil "~S at ~A:~A, got ~A" source line column
+                    (and c (list (tp:template-error-line c) (tp:template-error-column c)))))))))
+
 (deftest positions
   (testing "ops carry (:at line column) of their tag or first character"
     (let ((ir (tp:parse-template :jinja
