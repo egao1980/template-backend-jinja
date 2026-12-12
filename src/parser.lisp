@@ -307,25 +307,6 @@ name. An include with context binds only the macros not shadowed here.")
   "Names a call lowers to (:global NAME ...): Jinja's globals and the
 :hf-chat runtime's. Any other name not local is (:call-name NAME (ARGS)).")
 
-;;; I18N (template-backend-jinja#21; only with JINJA-SYNTAX-I18N, else trans
-;;; is an unknown tag and _() a plain call; runtime: i18n.lisp)
-;;;   _('s', k=v) ...  a call of _ gettext ngettext pgettext npgettext that no
-;;;                    macro or local shadows: (:global NAME (:dict ("k" V')
-;;;                    ...) POSITIONAL' ...), the variables always first
-;;;   {% trans [C] [trimmed|notrimmed] [a[=E], ...] %}S[{% pluralize [a] %}P]{% endtrans %}
-;;;                    (:value (:global gettext|pgettext|ngettext|npgettext
-;;;                    (:dict VARS) [C] S' [P' N]) AT), no string filter;
-;;;                    S' / P' with % doubled and {{ a }} as %(a)s; VARS the
-;;;                    header's, then the body's free names; "num" left out
-;;;                    when it is the count (the global's default). A count
-;;;                    that is not a name or literal: (:let ((" trans" N'))
-;;;                    (:value ...) AT), N and its entry (:var " trans")
-;;;                    (Jinja's _trans: evaluated once).
-(defparameter +i18n-global-names+
-  '("_" "gettext" "ngettext" "pgettext" "npgettext")
-  "With an I18N syntax, a call of these names lowers to (:global NAME (:dict
-...) ...): the keyword arguments as one leading variables dict (i18n.lisp).")
-
 (defun %pos (tok)
   (%offset-position *line-starts* (tok-start tok)))
 
@@ -729,8 +710,9 @@ text with % doubled, {{ NAME }} as %(NAME)s, NAMES in first-use order."
 (defun %parse-trans (begin)
   "{% trans [CONTEXT] [trimmed|notrimmed] [NAME[=EXPR], ...] %}...[{% pluralize
 [NAME] %}...]{% endtrans %} (I18N; jinja2.ext InternationalizationExtension):
-(:value (:global gettext|ngettext|pgettext|npgettext (:dict VARS) ...) AT), in
-a (:let ((\" trans\" COUNT)) ...) when the count is an expression (evaluated
+(:value (:call-name gettext|ngettext|pgettext|npgettext ([C] S [P N] (:kw VAR
+EXPR) ...)) AT), so a template variable of that name wins (#26), in a
+(:let ((\" trans\" COUNT)) ...) when the count is an expression (evaluated
 once, Jinja's _trans). Up to the closing tag's %}."
   (let ((trans-tok (%advance))
         (context nil) (trimmed :unset) (vars '()) (count nil) (count-name nil) (hoist nil))
@@ -782,13 +764,14 @@ once, Jinja's _trans). Up to the closing tag's %}."
                (function (if context
                              (if have-plural "npgettext" "pgettext")
                              (if have-plural "ngettext" "gettext")))
-               (dict `(:dict ,@(loop for (k . v) in vars
-                                     unless (and num-called-num (string= k "num"))
-                                       collect (list k v))))
-               (op `(:value (:global ,function ,dict
-                                     ,@(and context (list context))
-                                     ,singular
-                                     ,@(and have-plural (list plural count)))
+               (kws (loop for (k . v) in vars
+                          unless (and num-called-num (string= k "num"))
+                            collect `(:kw ,k ,v)))
+               (op `(:value (:call-name ,function
+                                        (,@(and context (list context))
+                                         ,singular
+                                         ,@(and have-plural (list plural count))
+                                         ,@kws))
                             ,(%at begin))))
           (if hoist
               `(:let ((" trans" ,hoist)) ,op ,(%at begin))
@@ -1276,15 +1259,7 @@ global."
          `(:call-expr ,callee ,args))
         (t
          (let ((n (second callee)))
-           (cond ((and (jinja-syntax-i18n *syntax*)
-                       (member n +i18n-global-names+ :test #'string=)
-                       (not (member n *local-names* :test #'string=))
-                       (not (member n *macro-names* :test #'string=)))
-                  ;; I18N: the keyword arguments as one leading variables dict (i18n.lisp).
-                  `(:global ,n (:dict ,@(loop for (nil k v) in (remove-if-not #'%kw-p args)
-                                             collect (list k v)))
-                            ,@(remove-if #'%kw-p args)))
-                 ((member n *macro-names* :test #'string=) `(:call-expr ,n ,args))
+           (cond ((member n *macro-names* :test #'string=) `(:call-expr ,n ,args))
                  ((and (string= n "caller") (member :macro *frames*))
                   `(:call-expr "caller" ,args))
                  ((and (string= n "super") (null args) (%innermost-block-p))
