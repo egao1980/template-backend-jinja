@@ -389,7 +389,6 @@
 
 (deftest inheritance-syntax-errors
   (dolist (row '(("{% extends 'p' %}{% extends 'p' %}" 1 18)
-                 ("{% extends name %}" 1 12)
                  ("{% if c %}{% extends 'p' %}{% endif %}" 1 11)
                  ("{% include 'i' without context %}" 1 16)
                  ("{% block a %}{% endblock %}{% block a %}{% endblock %}" 1 28)))

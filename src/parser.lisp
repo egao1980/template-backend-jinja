@@ -181,14 +181,37 @@
 ;;;                  (:include E' [:ignore-missing t]). E a name, a variable
 ;;;                  or a list (the first one found). without context is a
 ;;;                  syntax error for now (template-protocol#24).
-;;;   {% extends "p" %}  a string literal, at the top level, once (else a
-;;;                  syntax error; a computed parent: template-protocol#20).
-;;;                  The body becomes: the ops before the tag, the top-level
-;;;                  :set / :set-attr ops after it (Jinja runs them, prints
-;;;                  nothing else), then (:include "p" :blocks ((NAME .
-;;;                  BODY')...)) of every block of the template at any depth.
-;;;                  So output before the tag renders, as in Jinja, and the
-;;;                  parent and the overrides see the child's top-level sets.
+;;;   {% extends E %}  E any expression (0.4.0: a variable, a list: the first
+;;;                  name the loader has), at the top level, once (else a
+;;;                  syntax error). The body becomes: the ops before the tag,
+;;;                  the top-level :set / :set-attr ops after it (Jinja runs
+;;;                  them, prints nothing else), then (:include E' :blocks
+;;;                  ((NAME . BODY')...)) of every block of the template at any
+;;;                  depth. So output before the tag renders, as in Jinja, and
+;;;                  the parent and the overrides see the child's top-level
+;;;                  sets; E' sees the sets made before the tag, as in Jinja.
+
+;;; IMPORTS (template-backend-jinja#11; template-protocol 0.5.0 :import,
+;;; :macro, callee expressions).
+;;;   {% import E as m [with context | without context] %}
+;;;                  (:set "m" (:import E' [:with-context t]))
+;;;   {% from E import a as b, c [with context | without context] %}
+;;;                  (:set " mN" (:import E' …)) (:set "b" (:get (:var " mN")
+;;;                  "a")) (:set "c" (:get (:var " mN") "c")); " mN" a hidden
+;;;                  name, N counting the template's from tags. A name
+;;;                  starting with "_" is a syntax error, as in Jinja.
+;;;   m.f(ARGS)      m a name of an import tag of the template:
+;;;                  (:call-expr (:get (:var "m") "f") (ARGS')), as a whole
+;;;                  output (:call (:get …) (ARGS')); a call block on it
+;;;                  (:call (:get …) (ARGS') :caller …). Any other x.f(ARGS)
+;;;                  stays a method.
+;;;   n(ARGS)        n a local name (bound by from, set, a for target, a
+;;;                  macro or caller parameter, import): (:call-expr (:var "n")
+;;;                  (ARGS')) / (:call (:var "n") …). Its value must be a
+;;;                  macro value at render time. A call of any other
+;;;                  expression (ms[0]()) lowers the same way.
+;;;   m              m a macro of the template, not called: (:macro "m").
+;;;                  Called, it stays (:call-expr "m" …) (MACROS).
 
 ;;; ---- Parser state (bound by %PARSE-JINJA for one parse) ----
 
@@ -214,6 +237,17 @@ RECURSIVE-P), :macro, :call-body, :generation, :set-block.")
 
 (defvar *nested* nil
   "T inside the body of any block tag (if, for, block, macro …).")
+
+(defvar *module-names* '()
+  "Names bound by the {% import … as NAME %} tags of the source (a pre-scan).")
+
+(defvar *local-names* '()
+  "Names a call lowers to a callee call (IMPORTS): from-import and set
+targets of the source (a pre-scan), plus the macro, caller and for names in
+scope.")
+
+(defvar *from-count* 0
+  "From tags lowered so far: the N of their hidden module names.")
 
 (defun %pos (tok)
   (%offset-position *line-starts* (tok-start tok)))
@@ -288,20 +322,51 @@ RECURSIVE-P), :macro, :call-body, :generation, :set-block.")
                   (%name-p (aref tokens (+ i 2))))
           collect (tok-value (aref tokens (+ i 2)))))
 
+(defun %scan-bound-names (tokens)
+  "(values MODULE-NAMES LOCAL-NAMES) of TOKENS: the names of import tags,
+and those of import, from and set tags (IMPORTS)."
+  (let ((modules '()) (locals '()) (n (length tokens)))
+    (flet ((tok (i) (and (< i n) (aref tokens i))))
+      (loop for i from 0 below n
+            for head = (tok (1+ i))
+            when (and (eq (tok-kind (aref tokens i)) :block-begin) head (%name-p head))
+              do (let ((tag (tok-value head)))
+                   (cond ((string= tag "set")
+                          (let ((target (tok (+ i 2))))
+                            (when (and target (%name-p target)
+                                       (not (and (tok (+ i 3)) (%op-p (tok (+ i 3)) "."))))
+                              (push (tok-value target) locals))))
+                         ((member tag '("import" "from") :test #'string=)
+                          (let ((after-import nil))
+                            (loop for j from (+ i 2) below n
+                                  for x = (aref tokens j)
+                                  until (member (tok-kind x) '(:block-end :eof))
+                                  do (cond ((and (string= tag "import") (%name-p x "as")
+                                                 (tok (1+ j)) (%name-p (tok (1+ j))))
+                                            (push (tok-value (tok (1+ j))) modules)
+                                            (push (tok-value (tok (1+ j))) locals))
+                                           ((%name-p x "import") (setf after-import t))
+                                           ((and after-import (%name-p x)
+                                                 (not (%name-p x "as" "with" "without" "context")))
+                                            (push (tok-value x) locals))))))))))
+    (values modules locals)))
+
 (defun %parse-jinja (syntax source name)
   "The IR of SOURCE (a string) for SYNTAX (a JINJA-SYNTAX). NAME goes into
 conditions. See the file header."
   (multiple-value-bind (tokens line-starts) (%lex syntax source)
-    (let* ((*toks* tokens) (*ix* 0) (*syntax* syntax) (*name* name)
-           (*line-starts* line-starts)
-           (*macro-names* (%scan-macro-names tokens))
-           (*frames* '()) (*macros* '()) (*block-names* '()) (*extends* nil)
-           (*nested* nil))
-      (let* ((body (%parse-body '() nil))
-             (template `(:template (:syntax ,(jinja-syntax-keyword syntax)
-                                            ,@(when *macros* `(:macros ,(reverse *macros*))))
-                                   ,@(%lower-extends body))))
-        (%resolve-self-blocks template (%block-definitions template))))))
+    (multiple-value-bind (module-names local-names) (%scan-bound-names tokens)
+      (let* ((*toks* tokens) (*ix* 0) (*syntax* syntax) (*name* name)
+             (*line-starts* line-starts)
+             (*macro-names* (%scan-macro-names tokens))
+             (*module-names* module-names) (*local-names* local-names) (*from-count* 0)
+             (*frames* '()) (*macros* '()) (*block-names* '()) (*extends* nil)
+             (*nested* nil))
+        (let* ((body (%parse-body '() nil))
+               (template `(:template (:syntax ,(jinja-syntax-keyword syntax)
+                                              ,@(when *macros* `(:macros ,(reverse *macros*))))
+                                     ,@(%lower-extends body))))
+          (%resolve-self-blocks template (%block-definitions template)))))))
 
 ;;; ---- Bodies and statements ----
 
@@ -328,7 +393,9 @@ unclosed block, reported at OPEN."
            (%advance)
            (let ((op (%parse-statement tok)))
              (%expect-kind :block-end)
-             (when op (push op ops))))
+             (cond ((null op))
+                   ((eq (car op) :%ops) (dolist (x (rest op)) (push x ops)))
+                   (t (push op ops)))))
           (:eof
            (when end-names
              (%fail open "unexpected end of template: the block is not closed (expected ~{'~A'~^ or ~})"
@@ -359,6 +426,8 @@ unclosed block, reported at OPEN."
             ((string= name "block") (%parse-block begin))
             ((string= name "extends") (%parse-extends begin))
             ((string= name "include") (%parse-include begin))
+            ((string= name "import") (%parse-import begin))
+            ((string= name "from") (%parse-from begin))
             ((and (member name '("break" "continue") :test #'string=)
                   (jinja-syntax-loop-controls *syntax*))
              (%advance)
@@ -423,7 +492,8 @@ names (in parentheses or not) → a string or a list of strings."
            (filter (when (%accept-name "if") (%parse-expression)))
            (recursive (and (%accept-name "recursive") t)))
       (multiple-value-bind (body end)
-          (%parse-statements '("endfor" "else") begin (list :for recursive))
+          (let ((*local-names* (append (if (stringp targets) (list targets) targets) *local-names*)))
+            (%parse-statements '("endfor" "else") begin (list :for recursive)))
         (let ((else (when (string= end "else")
                       (%parse-statements '("endfor") begin (list :for-else recursive)))))
           `(:for (,targets ,iter ,@(when filter `(:filter ,filter))
@@ -472,7 +542,8 @@ names (in parentheses or not) → a string or a list of strings."
   (%advance)
   (let* ((name (%expect-name))
          (params (%parse-signature))
-         (body (%parse-statements '("endmacro") begin :macro)))
+         (body (let ((*local-names* (append (mapcar #'%param-name params) *local-names*)))
+                 (%parse-statements '("endmacro") begin :macro))))
     (push `(,name ,params ,@body) *macros*)
     nil))
 
@@ -484,7 +555,8 @@ names (in parentheses or not) → a string or a list of strings."
         (cond ((and (consp call) (eq (car call) :call-expr)) (values (second call) (third call)))
               ((and (consp call) (eq (car call) :global)) (values (second call) (cddr call)))
               (t (%fail begin "expected call")))
-      (let ((body (%parse-statements '("endcall") begin :call-body)))
+      (let ((body (let ((*local-names* (append (mapcar #'%param-name params) *local-names*)))
+                    (%parse-statements '("endcall") begin :call-body))))
         `(:call ,name ,args :caller ,body
                 ,@(when params `(:caller-params ,params))
                 ,(%at begin))))))
@@ -503,12 +575,9 @@ names (in parentheses or not) → a string or a list of strings."
 
 (defun %parse-extends (begin)
   (%advance)
-  (let* ((tok (%cur))
-         (parent (%parse-expression)))
-    (cond ((not (stringp parent))
-           (%fail tok "extends takes a string literal; a computed parent is not supported yet (template-protocol#20)"))
-          (*nested*
-           (%fail begin "extends inside another tag is not supported yet (template-protocol#20)"))
+  (let ((parent (%parse-expression)))
+    (cond (*nested*
+           (%fail begin "extends inside another tag is not supported"))
           (*extends*
            (%fail begin "extended multiple times")))
     (setf *extends* t)
@@ -527,6 +596,51 @@ names (in parentheses or not) → a string or a list of strings."
         (when (string= (tok-value tok) "without")
           (%fail tok "include without context is not supported yet (template-protocol#24)"))))
     `(:include ,name ,@(when ignore-missing '(:ignore-missing t)) ,(%at begin))))
+
+(defun %parse-import-context ()
+  "[with context | without context] → :with-context options."
+  (when (and (%name-p (%cur) "with" "without") (%name-p (%look) "context"))
+    (let ((tok (%advance)))
+      (%advance)
+      (when (string= (tok-value tok) "with")
+        '(:with-context t)))))
+
+(defun %parse-import (begin)
+  (%advance)
+  (let ((template (%parse-expression)))
+    (%expect-name "as")
+    (let* ((target (%expect-name))
+           (options (%parse-import-context)))
+      `(:set ,target (:import ,template ,@options) ,(%at begin)))))
+
+(defun %parse-from (begin)
+  (%advance)
+  (let ((template (%parse-expression))
+        (names '())
+        (options nil))
+    (%expect-name "import")
+    (loop
+      (when names (%expect-op ","))
+      (unless (%name-p (%cur))
+        (%expect-name))
+      (when (and (%name-p (%cur) "with" "without") (%name-p (%look) "context"))
+        (setf options (%parse-import-context))
+        (return))
+      (let* ((tok (%cur))
+             (name (%expect-name)))
+        (when (char= (char name 0) #\_)
+          (%fail tok "names starting with an underline can not be imported"))
+        (push (cons name (if (%accept-name "as") (%expect-name) name)) names))
+      (when (and (%name-p (%cur) "with" "without") (%name-p (%look) "context"))
+        (setf options (%parse-import-context))
+        (return))
+      (unless (%op-p (%cur) ",")
+        (return)))
+    (let ((module (format nil " m~D" (incf *from-count*)))
+          (at (%at begin)))
+      `(:%ops (:set ,module (:import ,template ,@options) ,at)
+              ,@(loop for (name . alias) in (nreverse names)
+                      collect `(:set ,alias (:get (:var ,module) ,name) ,at))))))
 
 (defun %at-form-p (x)
   (and (consp x) (eq (car x) :at)))
@@ -710,6 +824,9 @@ empty."
          (cond ((member v '("true" "True") :test #'string=) :true)
                ((member v '("false" "False") :test #'string=) :false)
                ((member v '("none" "None") :test #'string=) :none)
+               ((and (member v *macro-names* :test #'string=)
+                     (not (member v *local-names* :test #'string=)))
+                `(:macro ,v))
                (t `(:var ,v)))))
       (:string
        (%advance)
@@ -835,16 +952,27 @@ empty."
           ((and (consp f) (eq (car f) :block)) (return nil))
           ((and (consp f) (member (car f) '(:for :for-else))) (return (second f))))))
 
+(defun %param-name (param)
+  (if (consp param) (first param) param))
+
 (defun %lower-call (callee args tok)
-  "A call's lowering (header, EXPRESSIONS): method, macro, caller, loop,
-super, self.block, namespace / dict, or global."
+  "A call's lowering (header, EXPRESSIONS, IMPORTS): method, macro, module
+macro, macro value, caller, loop, super, self.block, namespace / dict, or
+global."
+  (declare (ignore tok))
   (cond ((and (null args) (consp callee) (eq (car callee) :get)
               (equal (second callee) '(:var "self")) (stringp (third callee)))
          `(:capture (:%self-block ,(third callee))))
+        ((and (consp callee) (eq (car callee) :get) (stringp (third callee))
+              (consp (second callee)) (eq (car (second callee)) :var)
+              (member (second (second callee)) *module-names* :test #'string=))
+         `(:call-expr ,callee ,args))
         ((and (consp callee) (eq (car callee) :get) (stringp (third callee)))
          `(:method ,(second callee) ,(third callee) ,@args))
+        ((and (consp callee) (eq (car callee) :macro))
+         `(:call-expr ,(second callee) ,args))
         ((not (and (consp callee) (eq (car callee) :var)))
-         (%fail tok "only names and methods can be called here"))
+         `(:call-expr ,callee ,args))
         (t
          (let ((n (second callee)))
            (cond ((member n *macro-names* :test #'string=) `(:call-expr ,n ,args))
@@ -855,6 +983,8 @@ super, self.block, namespace / dict, or global."
                  ((and (string= n "loop") (= (length args) 1) (not (%kw-p (first args)))
                        (%innermost-for-recursive-p))
                   `(:recurse ,(first args)))
+                 ((member n *local-names* :test #'string=)
+                  `(:call-expr ,callee ,args))
                  ((member n '("namespace" "dict") :test #'string=)
                   (let ((kws (remove-if-not #'%kw-p args)))
                     `(:global ,n ,@(remove-if #'%kw-p args)

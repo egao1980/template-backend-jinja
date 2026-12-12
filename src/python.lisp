@@ -83,6 +83,8 @@ which is False)."
         ((%tuple-p x) "tuple")
         ((%sequence-p x) "list")
         ((template-protocol:template-namespace-p x) "Namespace")
+        ((typep x 'template-protocol:template-module) "TemplateModule")
+        ((typep x 'template-protocol:template-macro) "Macro")
         (t (string-downcase (princ-to-string (type-of x))))))
 
 ;;; ---- Mappings ----
@@ -315,6 +317,13 @@ for finite floats (float.__repr__), nan / inf / -inf otherwise."
          (write-string "<Namespace " stream)
          (%write-dict-repr (%mapping-entries x) stream)
          (write-string ">" stream))
+        ((typep x 'template-protocol:template-module)
+         ;; str() of a module is its body's output (Jinja's TemplateModule).
+         (if repr-p
+             (write-string "<TemplateModule>" stream)
+             (write-string (template-protocol:template-string x) stream)))
+        ((typep x 'template-protocol:template-macro)
+         (format stream "<Macro '~A'>" (template-protocol:template-macro-name x)))
         ((symbolp x) (write-string (string-downcase (symbol-name x)) stream))
         (t (princ x stream))))
 

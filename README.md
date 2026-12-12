@@ -1,6 +1,6 @@
 # template-backend-jinja
 
-A Jinja front end for [template-protocol](https://github.com/egao1980/template-protocol) 0.4.0. It parses Jinja 3.1 source into the template IR, so any template-protocol emitter can render it. Jinja's scoping, `namespace()`, block `set`, macro calls in expressions, call blocks with parameters and recursive loops map straight onto the 0.2.0 IR. The first target is Hugging Face chat templates, rendered byte for byte as transformers' `apply_chat_template` does.
+A Jinja front end for [template-protocol](https://github.com/egao1980/template-protocol) 0.5.0. It parses Jinja 3.1 source into the template IR, so any template-protocol emitter can render it. Jinja's scoping, `namespace()`, block `set`, macro calls in expressions, call blocks with parameters and recursive loops map straight onto the 0.2.0 IR. The first target is Hugging Face chat templates, rendered byte for byte as transformers' `apply_chat_template` does.
 
 Loading the system registers two syntaxes:
 
@@ -36,7 +36,24 @@ It also registers the filters, tests, and string and dict methods that chat temp
 ;; => "<title>Site - Home</title>"
 ```
 
-A missing template signals `template-not-found` (USE-VALUE a source, CONTINUE renders nothing). Not yet: a computed `extends` and `import` (template-protocol#20), `include … without context` (a syntax error for now, #24). Jinja renders a few cases differently today: unscoped blocks see the site's loop variables (#22), `self.name()` of a block only an ancestor defines renders empty (#23), an include inside an override of the same block (#21). The corpus records them as gaps.
+`extends` takes any expression: a variable, or a list (the first name the loader has). A missing template signals `template-not-found` (USE-VALUE a source, CONTINUE renders nothing). Not yet: `include … without context` (a syntax error for now, #24). Jinja renders a few cases differently today: unscoped blocks see the site's loop variables (#22), `self.name()` of a block only an ancestor defines renders empty (#23), an include inside an override of the same block (#21). The corpus records them as gaps.
+
+## Imports and macro values
+
+`import`, `from … import a as b, c`, `with context` / `without context`, `{% call ns.m() %}` and macros passed around as values lower onto template-protocol 0.5.0's `:import` and `:macro`:
+
+```lisp
+(let ((env (template-backend-jinja:make-jinja-environment
+            :loader (template-protocol:make-string-loader
+                     '(("forms" . "{% macro input(n) %}<input name={{ n }}>{% endmacro %}"))))))
+  (template-protocol:render-template
+   (template-protocol:compile-template
+    "{% import 'forms' as f %}{% from 'forms' import input as i %}{{ f.input('a') }}{{ i('b') }}" :env env)
+   nil))
+;; => "<input name=a><input name=b>"
+```
+
+A module sees no render data unless imported `with context`. Names starting with `_` are not exported (and `from` refuses them, as Jinja does). A missing module is `template-not-found` (USE-VALUE a source, CONTINUE: the module is undefined). One corpus gap: calling an undefined name from a `from` import is a render error, not Jinja's undefined error (template-protocol#27).
 
 ## Limits
 
@@ -62,7 +79,7 @@ Override per environment (`(make-hf-chat-environment :limits '(:output-size 4000
 
 Brief: cl-stack [`docs/capabilities/template.md`](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/template.md), milestone T1.
 
-Status: 0.3.0, published on GHCR. 0.3.0 adds template inheritance and include (#9).
+Status: 0.4.0, published on GHCR. 0.4.0 adds imports, macro values and a computed `extends` (#11); 0.3.0 added template inheritance and include (#9).
 
 Tests: `cl-repo test --system template-backend-jinja` (or `./check-feature.sh`). The expected outputs under `tests/corpus/` were made once with Jinja 3.1.6 and transformers 5.25.1 by `tools/gen_corpus.py`; the tests never run Python. Gated chat templates (Llama, Gemma) are not in the repo: render them locally with `tools/gen_corpus.py gated DIR` and set `TEMPLATE_JINJA_GATED_DIR=DIR` to test them.
 

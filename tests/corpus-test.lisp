@@ -45,12 +45,12 @@
 (deftest jinja-corpus
   (let ((files (jinja-corpus-files))
         (*gaps* '()))
-    (ok (= (length files) 9) "nine corpus groups")
+    (ok (= (length files) 10) "ten corpus groups")
     (dolist (file files)
       (testing (pathname-name file)
         (dolist (form (read-forms file))
           (run-jinja-case (rest form)))))
-    (ok (= (length *gaps*) 5) "five known gaps (template-protocol#21-#24)")))
+    (ok (= (length *gaps*) 6) "six known gaps (template-protocol#21-#24, #27)")))
 
 (defun find-jinja-case (group name)
   (let ((form (find name (read-forms (merge-pathnames (format nil "jinja/~A.sexp" group) *corpus*))
