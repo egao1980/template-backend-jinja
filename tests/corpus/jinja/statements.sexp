@@ -593,3 +593,61 @@
  :template "{% generation %}{% for x in [1, 2, 3] %}{% if x == 2 %}{% break %}{% endif %}{{ x }}{% endfor %}{% endgeneration %}"
  :context (:dict)
  :expected "1")
+
+(:case "with"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% with a = 1 %}[{{ a }}]{% endwith %}[{{ a }}]"
+ :context (:dict ("a" 0))
+ :expected "[1][0]")
+
+(:case "with-values-read-outside"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% with a = 1, b = a %}{{ a }}{{ b }}{% endwith %}"
+ :context (:dict ("a" 0))
+ :expected "10")
+
+(:case "with-empty"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% with %}{% set a = 2 %}{{ a }}{% endwith %}[{{ a }}]"
+ :context (:dict)
+ :expected "2[]")
+
+(:case "with-set-does-not-leak"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% with a = 1 %}{% set b = 2 %}{% endwith %}[{{ a }}{{ b }}]"
+ :context (:dict ("a" 0))
+ :expected "[0]")
+
+(:case "with-sees-set-inside"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% with f = 'X' %}{% set g = f %}{{ g }}{% endwith %}"
+ :context (:dict)
+ :expected "X")
+
+(:case "with-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for x in [1, 2] %}{% with y = x * 10 %}{{ y }},{% endwith %}{% endfor %}"
+ :context (:dict)
+ :expected "10,20,")
+
+(:case "with-break"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls t)
+ :template "{% for x in [1, 2] %}{{ x }}{% with %}{% break %}{% endwith %}{% endfor %}"
+ :context (:dict)
+ :expected "1")
+
+(:case "with-loop-name"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% with loop = 'W' %}{{ loop }}{% endwith %}"
+ :context (:dict)
+ :expected "W")
+
+(:case "with-trim-hf-chat"
+ :syntax :hf-chat
+ :template "{% with a = 'x' %}
+  {{ a }}
+{% endwith %}
+"
+ :context (:dict)
+ :expected "  x
+")

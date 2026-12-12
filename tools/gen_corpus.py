@@ -330,6 +330,17 @@ group("statements")([
     ("generation-scope", "{% set x = 'o' %}{% generation %}{% set x = 'g' %}{{ x }}{% endgeneration %}{{ x }}", {}, {"syntax": "hf-chat"}),
     ("hf-chat-trims", "{% for m in messages %}\n  {% if loop.first %}\n[{{ m.role }}]\n  {% endif %}\n{% endfor %}", {"messages": MSGS}, {"syntax": "hf-chat"}),
     ("generation-loop-inside", "{% generation %}{% for x in [1, 2, 3] %}{% if x == 2 %}{% break %}{% endif %}{{ x }}{% endfor %}{% endgeneration %}", {}, {"syntax": "hf-chat"}),
+    # {% with %} (template-backend-jinja#22): a scope; the values are read
+    # outside it, so a later target does not see an earlier one.
+    ("with", "{% with a = 1 %}[{{ a }}]{% endwith %}[{{ a }}]", {"a": 0}, {}),
+    ("with-values-read-outside", "{% with a = 1, b = a %}{{ a }}{{ b }}{% endwith %}", {"a": 0}, {}),
+    ("with-empty", "{% with %}{% set a = 2 %}{{ a }}{% endwith %}[{{ a }}]", {}, {}),
+    ("with-set-does-not-leak", "{% with a = 1 %}{% set b = 2 %}{% endwith %}[{{ a }}{{ b }}]", {"a": 0}, {}),
+    ("with-sees-set-inside", "{% with f = 'X' %}{% set g = f %}{{ g }}{% endwith %}", {}, {}),
+    ("with-in-loop", "{% for x in [1, 2] %}{% with y = x * 10 %}{{ y }},{% endwith %}{% endfor %}", {}, {}),
+    ("with-break", "{% for x in [1, 2] %}{{ x }}{% with %}{% break %}{% endwith %}{% endfor %}", {}, {"loop": True}),
+    ("with-loop-name", "{% with loop = 'W' %}{{ loop }}{% endwith %}", {}, {}),
+    ("with-trim-hf-chat", "{% with a = 'x' %}\n  {{ a }}\n{% endwith %}\n", {}, {"syntax": "hf-chat"}),
 ])
 
 group("filters")([
@@ -596,6 +607,33 @@ group("inheritance")([
      {}, {"templates": {"i": "[{{ loop is defined }}|{{ i }}]"}}),
     ("include-outside-loop-sees-set-loop", "{% set loop = 'S' %}{% include 'i' %}", {},
      {"templates": {"i": "[{{ loop }}]"}}),
+    # A top-level {% set loop %} reaches an include inside a for, a {% with
+    # loop %} around it too (template-backend-jinja#22; template-protocol
+    # 0.8.0 :hide-scope :inner).
+    ("include-in-loop-sees-top-level-set-loop", "{% set loop = 'S' %}{% for x in [1] %}{% include 'i' %}{% endfor %}",
+     {"loop": "D"}, {"templates": {"i": "[{{ loop }}]"}}),
+    ("include-in-nested-loop-sees-top-level-set-loop",
+     "{% set loop = 'S' %}{% for x in [1] %}{% for y in [2] %}{% include 'i' %}{% endfor %}{% endfor %}",
+     {"loop": "D"}, {"templates": {"i": "[{{ loop }}]"}}),
+    ("include-in-loop-if-sees-top-level-set-loop",
+     "{% if true %}{% set loop = 'S' %}{% endif %}{% for x in [1] %}{% include 'i' %}{% endfor %}",
+     {"loop": "D"}, {"templates": {"i": "[{{ loop }}]"}}),
+    ("include-in-loop-in-macro-sees-top-level-set-loop",
+     "{% set loop = 'S' %}{% macro w() %}{% for x in [1] %}{% include 'i' %}{% endfor %}{% endmacro %}{{ w() }}",
+     {"loop": "D"}, {"templates": {"i": "[{{ loop }}]"}}),
+    ("include-in-loop-set-loop-after", "{% for x in [1] %}{% include 'i' %}{% endfor %}{% set loop = 'S' %}",
+     {"loop": "D"}, {"templates": {"i": "[{{ loop }}]"}}),
+    ("include-in-loop-in-included", "{% set loop = 'S' %}{% include 'o' %}", {"loop": "D"},
+     {"templates": {"o": "{% for x in [1] %}{% include 'i' %}{% endfor %}", "i": "[{{ loop }}]"}}),
+    ("include-in-with-loop-in-loop", "{% for x in [1] %}{% with loop = 'W' %}{% include 'i' %}{% endwith %}{% endfor %}",
+     {"loop": "D"}, {"templates": {"i": "[{{ loop }}]"}}),
+    ("include-in-loop-in-with-loop", "{% with loop = 'W' %}{% for x in [1] %}{% include 'i' %}{% endfor %}{% endwith %}",
+     {"loop": "D"}, {"templates": {"i": "[{{ loop }}]"}}),
+    ("include-in-loop-in-with-loop-in-loop",
+     "{% for x in [1] %}{% with loop = 'W' %}{% for y in [2] %}{% include 'i' %}{% endfor %}{% endwith %}{% endfor %}",
+     {"loop": "D"}, {"templates": {"i": "[{{ loop }}]{{ x }}{{ y }}"}}),
+    ("include-in-loop-in-with-other", "{% with a = 'A' %}{% for x in [1] %}{% include 'i' %}{% endfor %}{% endwith %}",
+     {"loop": "D"}, {"templates": {"i": "[{{ loop }}|{{ a }}]"}}),
     ("include-in-loop-without-context", "{% for i in [1] %}{% include 'i' without context %}{% endfor %}", {"loop": "D"},
      {"templates": {"i": "[{{ loop }}]"}}),
     ("call-unknown-name", "a{{ nope() }}b", {}, {}),
@@ -706,6 +744,15 @@ group("imports")([
     ("import-with-context-in-loop-loop-from-data",
      "{% for i in [1] %}{% import 'lp' as l with context %}{{ l.m() }}{% endfor %}", {"loop": "D"},
      {"templates": {"lp": "{% macro m() %}[{{ loop }}]{% endmacro %}"}}),
+    ("import-with-context-in-loop-sees-top-level-set-loop",
+     "{% set loop = 'S' %}{% for i in [1] %}{% import 'lp' as l with context %}{{ l.m() }}{% endfor %}", {"loop": "D"},
+     {"templates": {"lp": "{% macro m() %}[{{ loop }}]{% endmacro %}"}}),
+    ("from-import-with-context-in-loop-sees-top-level-set-loop",
+     "{% set loop = 'S' %}{% for i in [1] %}{% from 'lp' import m with context %}{{ m() }}{% endfor %}", {"loop": "D"},
+     {"templates": {"lp": "{% macro m() %}[{{ loop }}]{% endmacro %}"}}),
+    ("import-with-context-in-with-loop-in-loop",
+     "{% for i in [1] %}{% with loop = 'W' %}{% import 'lp' as l with context %}{{ l.m() }}{% endwith %}{% endfor %}",
+     {"loop": "D"}, {"templates": {"lp": "{% macro m() %}[{{ loop }}]{% endmacro %}"}}),
     ("import-with-context-outside-loop", "{% import 'lp' as l with context %}{{ l.m() }}", {"i": 7},
      {"templates": LOOP_LIBS}),
 ])
@@ -731,6 +778,15 @@ group("syntax-errors")([
     ("from-import-underscore", "x\n{% from 'forms' import _secret %}", {}, {}),
     ("import-without-as", "{% import 'forms' %}", {}, {}),
     ("from-import-nothing", "\n{% from 'forms' import %}", {}, {}),
+    # Jinja refuses any store to loop inside a for (template-backend-jinja#22).
+    ("for-target-loop", "x\n{% for loop in [1] %}{% endfor %}", {}, {}),
+    ("set-loop-in-loop", "{% for x in [1] %}\n{% set loop = 'L' %}{% endfor %}", {}, {}),
+    ("set-block-loop-in-loop", "{% for x in [1] %}{% if true %}\n\n{% set loop %}L{% endset %}{% endif %}{% endfor %}", {}, {}),
+    ("set-loop-in-macro-in-loop", "{% for x in [1] %}\n{% macro m() %}{% set loop = 1 %}{% endmacro %}{% endfor %}", {}, {}),
+    ("set-loop-in-with-in-loop", "{% for x in [1] %}{% with %}\n{% set loop = 1 %}{% endwith %}{% endfor %}", {}, {}),
+    ("set-loop-in-loop-else", "{% for x in [] %}{% else %}\n{% set loop = 1 %}{% endfor %}", {}, {}),
+    ("with-tuple-target", "\n{% with a, b = 1, 2 %}{% endwith %}", {}, {}),
+    ("with-unclosed", "{% with a = 1 %}\nx", {}, {}),
 ])
 
 

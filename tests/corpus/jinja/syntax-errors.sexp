@@ -131,3 +131,60 @@ b
 {% from 'forms' import %}"
  :context (:dict)
  :syntax-error 2)
+
+(:case "for-target-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "x
+{% for loop in [1] %}{% endfor %}"
+ :context (:dict)
+ :syntax-error 2)
+
+(:case "set-loop-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for x in [1] %}
+{% set loop = 'L' %}{% endfor %}"
+ :context (:dict)
+ :syntax-error 2)
+
+(:case "set-block-loop-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for x in [1] %}{% if true %}
+
+{% set loop %}L{% endset %}{% endif %}{% endfor %}"
+ :context (:dict)
+ :syntax-error 3)
+
+(:case "set-loop-in-macro-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for x in [1] %}
+{% macro m() %}{% set loop = 1 %}{% endmacro %}{% endfor %}"
+ :context (:dict)
+ :syntax-error 2)
+
+(:case "set-loop-in-with-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for x in [1] %}{% with %}
+{% set loop = 1 %}{% endwith %}{% endfor %}"
+ :context (:dict)
+ :syntax-error 2)
+
+(:case "set-loop-in-loop-else"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for x in [] %}{% else %}
+{% set loop = 1 %}{% endfor %}"
+ :context (:dict)
+ :syntax-error 2)
+
+(:case "with-tuple-target"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "
+{% with a, b = 1, 2 %}{% endwith %}"
+ :context (:dict)
+ :syntax-error 2)
+
+(:case "with-unclosed"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% with a = 1 %}
+x"
+ :context (:dict)
+ :syntax-error 1)

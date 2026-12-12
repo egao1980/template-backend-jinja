@@ -645,6 +645,76 @@ Ib")
  :templates (:dict ("i" "[{{ loop }}]"))
  :expected "[S]")
 
+(:case "include-in-loop-sees-top-level-set-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set loop = 'S' %}{% for x in [1] %}{% include 'i' %}{% endfor %}"
+ :context (:dict ("loop" "D"))
+ :templates (:dict ("i" "[{{ loop }}]"))
+ :expected "[S]")
+
+(:case "include-in-nested-loop-sees-top-level-set-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set loop = 'S' %}{% for x in [1] %}{% for y in [2] %}{% include 'i' %}{% endfor %}{% endfor %}"
+ :context (:dict ("loop" "D"))
+ :templates (:dict ("i" "[{{ loop }}]"))
+ :expected "[S]")
+
+(:case "include-in-loop-if-sees-top-level-set-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% if true %}{% set loop = 'S' %}{% endif %}{% for x in [1] %}{% include 'i' %}{% endfor %}"
+ :context (:dict ("loop" "D"))
+ :templates (:dict ("i" "[{{ loop }}]"))
+ :expected "[S]")
+
+(:case "include-in-loop-in-macro-sees-top-level-set-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set loop = 'S' %}{% macro w() %}{% for x in [1] %}{% include 'i' %}{% endfor %}{% endmacro %}{{ w() }}"
+ :context (:dict ("loop" "D"))
+ :templates (:dict ("i" "[{{ loop }}]"))
+ :expected "[S]")
+
+(:case "include-in-loop-set-loop-after"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for x in [1] %}{% include 'i' %}{% endfor %}{% set loop = 'S' %}"
+ :context (:dict ("loop" "D"))
+ :templates (:dict ("i" "[{{ loop }}]"))
+ :expected "[D]")
+
+(:case "include-in-loop-in-included"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set loop = 'S' %}{% include 'o' %}"
+ :context (:dict ("loop" "D"))
+ :templates (:dict ("o" "{% for x in [1] %}{% include 'i' %}{% endfor %}") ("i" "[{{ loop }}]"))
+ :expected "[S]")
+
+(:case "include-in-with-loop-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for x in [1] %}{% with loop = 'W' %}{% include 'i' %}{% endwith %}{% endfor %}"
+ :context (:dict ("loop" "D"))
+ :templates (:dict ("i" "[{{ loop }}]"))
+ :expected "[W]")
+
+(:case "include-in-loop-in-with-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% with loop = 'W' %}{% for x in [1] %}{% include 'i' %}{% endfor %}{% endwith %}"
+ :context (:dict ("loop" "D"))
+ :templates (:dict ("i" "[{{ loop }}]"))
+ :expected "[W]")
+
+(:case "include-in-loop-in-with-loop-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for x in [1] %}{% with loop = 'W' %}{% for y in [2] %}{% include 'i' %}{% endfor %}{% endwith %}{% endfor %}"
+ :context (:dict ("loop" "D"))
+ :templates (:dict ("i" "[{{ loop }}]{{ x }}{{ y }}"))
+ :expected "[W]12")
+
+(:case "include-in-loop-in-with-other"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% with a = 'A' %}{% for x in [1] %}{% include 'i' %}{% endfor %}{% endwith %}"
+ :context (:dict ("loop" "D"))
+ :templates (:dict ("i" "[{{ loop }}|{{ a }}]"))
+ :expected "[D|A]")
+
 (:case "include-in-loop-without-context"
  :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for i in [1] %}{% include 'i' without context %}{% endfor %}"
