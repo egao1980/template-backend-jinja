@@ -21,8 +21,9 @@
   :in-order-to ((test-op (test-op "template-backend-jinja/tests"))))
 
 (defsystem "template-backend-jinja/tests"
-  :description "Sealed T1 contract: parser tables, syntax errors, Jinja 3.1 conformance corpus, Hugging Face chat-template corpus"
-  :depends-on ("template-backend-jinja" (:version "rove" "0.11.1"))
+  :description "Sealed T1 contract: parser tables, syntax errors, Jinja 3.1 conformance corpus, Hugging Face chat-template corpus, jinja2.ext.i18n corpus"
+  :depends-on ("template-backend-jinja" (:version "rove" "0.11.1")
+               (:version "i18n-protocol" "0.2.0"))
   :pathname "tests"
   :serial t
   :components ((:file "package")
@@ -34,7 +35,8 @@
                (:file "corpus-test")
                (:file "import-test")
                (:file "chat-test")
-               (:file "limits-test"))
+               (:file "limits-test")
+               (:file "i18n-test"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))
