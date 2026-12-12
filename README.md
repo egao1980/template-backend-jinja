@@ -1,6 +1,6 @@
 # template-backend-jinja
 
-A Jinja front end for [template-protocol](https://github.com/egao1980/template-protocol) 0.7.0. It parses Jinja 3.1 source into the template IR, so any template-protocol emitter can render it. Jinja's scoping, `namespace()`, block `set`, macro calls in expressions, call blocks with parameters and recursive loops map straight onto the 0.2.0 IR. The first target is Hugging Face chat templates, rendered byte for byte as transformers' `apply_chat_template` does.
+A Jinja front end for [template-protocol](https://github.com/egao1980/template-protocol) 0.8.0. It parses Jinja 3.1 source into the template IR, so any template-protocol emitter can render it. Jinja's scoping, `namespace()`, block `set`, macro calls in expressions, call blocks with parameters and recursive loops map straight onto the 0.2.0 IR. The first target is Hugging Face chat templates, rendered byte for byte as transformers' `apply_chat_template` does.
 
 Loading the system registers two syntaxes:
 
@@ -38,7 +38,7 @@ It also registers the filters, tests, and string and dict methods that chat temp
 
 `extends` takes any expression: a variable, or a list (the first name the loader has). A missing template signals `template-not-found` (USE-VALUE a source, CONTINUE renders nothing). Since 0.5.0 (template-protocol 0.6.0) blocks follow Jinja 3.1: a plain `block` sees only top-level names, `block scoped` sees the loop around it, `self.name()` renders the active definition (also of a block only an ancestor defines), an included template's blocks are its own, `include … without context` sees only globals, and `include` with context sees the includer's macros. `super()` with no parent block signals `template-undefined-error` naming the block, as Jinja (since 0.6.0 template-protocol 0.7.0 signals it itself).
 
-Since 0.6.0 (template-protocol 0.7.0) names resolve as in Jinja. A call of a name that is neither local nor a known global (`{{ m() }}`) looks up the variable first, then the environment's global, so an included template reaches the includer's macros; an unknown name is `template-undefined-error` naming it. A local of the same name (a loop target, a parameter, a later `set`) shadows a macro passed to an include. An `include` or `import … with context` inside a `for` never sees that loop's `loop`. The corpus has no gaps left.
+Since 0.6.0 (template-protocol 0.7.0) names resolve as in Jinja. A call of a name that is neither local nor a known global (`{{ m() }}`) looks up the variable first, then the environment's global, so an included template reaches the includer's macros; an unknown name is `template-undefined-error` naming it. A local of the same name (a loop target, a parameter, a later `set`) shadows a macro passed to an include. An `include` or `import … with context` inside a `for` never sees that loop's `loop`. Since 0.7.1 (template-protocol 0.8.0 `:hide-scope :inner`) it still sees a top-level `{% set loop %}` and a `{% with loop = … %}` around the `for`, as in Jinja (#22). One case left: an `import … with context` in a `for` inside such a `with` reads the data's `loop` (template-protocol#39). `{% with %}` is supported; a `set` or `for` target named `loop` inside a `for` is a syntax error, as in Jinja. The corpus has no gaps left.
 
 ## Imports and macro values
 

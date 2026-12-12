@@ -395,27 +395,27 @@
       ((:include "i" :with-context nil)))
      ;; Inside a for (no macro or block between): the loop is hidden.
      ("{% for x in xs %}{% include 'i' %}{% endfor %}"
-      ((:for ("x" ,(v "xs")) ((:include "i" :inherit-blocks nil :hide ("loop"))))))
+      ((:for ("x" ,(v "xs")) ((:include "i" :inherit-blocks nil :hide ("loop") :hide-scope :inner)))))
      ("{% for x in xs %}{% if x %}{% include 'i' %}{% endif %}{% else %}{% include 'i' %}{% endfor %}"
       ((:for ("x" ,(v "xs"))
-             ((:if ,(v "x") ((:include "i" :inherit-blocks nil :hide ("loop")))))
-        :else ((:include "i" :inherit-blocks nil :hide ("loop"))))))
+             ((:if ,(v "x") ((:include "i" :inherit-blocks nil :hide ("loop") :hide-scope :inner))))
+        :else ((:include "i" :inherit-blocks nil :hide ("loop") :hide-scope :inner)))))
      ("{% for x in xs %}{% include 'i' without context %}{% endfor %}"
       ((:for ("x" ,(v "xs")) ((:include "i" :with-context nil)))))
      ("{% for x in xs %}{% block b scoped %}{% include 'i' %}{% endblock %}{% endfor %}"
       ((:for ("x" ,(v "xs")) ((:block "b" (:include "i" :inherit-blocks nil))))))
      ;; A visible local wins over a macro of the same name.
      ("{% macro m() %}M{% endmacro %}{% for m in xs %}{% include 'i' %}{% endfor %}"
-      ((:for ("m" ,(v "xs")) ((:include "i" :inherit-blocks nil :hide ("loop"))))))
+      ((:for ("m" ,(v "xs")) ((:include "i" :inherit-blocks nil :hide ("loop") :hide-scope :inner)))))
      ("{% macro m() %}M{% endmacro %}{% set m = 1 %}{% include 'i' %}"
       ((:set "m" 1) (:include "i" :inherit-blocks nil)))
      ("{% set m = 1 %}{% macro m() %}M{% endmacro %}{% include 'i' %}"
       ((:set "m" 1) (:let (("m" (:macro "m"))) (:include "i" :inherit-blocks nil))))
      ("{% for x in xs %}{% import 'f' as f with context %}{% import 'f' as g %}{% endfor %}"
-      ((:for ("x" ,(v "xs")) ((:set "f" (:import "f" :with-context t :hide ("loop")))
+      ((:for ("x" ,(v "xs")) ((:set "f" (:import "f" :with-context t :hide ("loop") :hide-scope :inner))
                               (:set "g" (:import "f"))))))
      ("{% for x in xs %}{% from 'f' import a with context %}{% endfor %}"
-      ((:for ("x" ,(v "xs")) ((:set " m1" (:import "f" :with-context t :hide ("loop")))
+      ((:for ("x" ,(v "xs")) ((:set " m1" (:import "f" :with-context t :hide ("loop") :hide-scope :inner))
                               (:set "a" (:get ,(v " m1") "a"))))))
      ("{% include ['a', 'b'] %}" ((:include (:list "a" "b") :inherit-blocks nil)))
      ("pre{% extends 'p' %}x{{ y }}{% set z = 1 %}{% block b %}B{% endblock %}"
@@ -436,6 +436,57 @@
                  (eql (tp:template-error-column c) column))
             (format nil "~S at ~A:~A, got ~A" source line column
                     (and c (list (tp:template-error-line c) (tp:template-error-column c)))))))))
+
+(deftest with-statements
+  (check-table
+   `(("{% with a = 1 %}{{ a }}{% endwith %}" ((:let (("a" 1)) (:value ,(s (v "a"))))))
+     ("{% with %}x{% endwith %}" ((:let () (:text "x"))))
+     ;; Values are read outside the with: two frames, hidden names.
+     ("{% with a = 1, b = a %}x{% endwith %}"
+      ((:let ((" w1" 1) (" w2" ,(v "a")))
+             (:let (("a" ,(v " w1")) ("b" ,(v " w2"))) (:text "x")))))
+     ("{% with loop = 'W' %}x{% endwith %}"
+      ((:let ((" w1" "W")) (:let (("loop" ,(v " w1"))) (:text "x")))))
+     ;; A with of loop reaches an include, in a for or around it.
+     ("{% for x in xs %}{% with loop = 'W' %}{% include 'i' %}{% endwith %}{% endfor %}"
+      ((:for ("x" ,(v "xs"))
+             ((:let ((" w1" "W"))
+                    (:let (("loop" ,(v " w1"))) (:include "i" :inherit-blocks nil)))))))
+     ("{% with loop = 'W' %}{% for x in xs %}{% include 'i' %}{% endfor %}{% endwith %}"
+      ((:let ((" w1" "W"))
+             (:let (("loop" ,(v " w1")))
+                   (:for ("x" ,(v "xs"))
+                         ((:let (("loop" ,(v " w1"))) (:include "i" :inherit-blocks nil))))))))
+     ("{% macro m() %}M{% endmacro %}{% with loop = 'W' %}{% for x in xs %}{% include 'i' %}{% endfor %}{% endwith %}"
+      ((:let ((" w1" "W"))
+             (:let (("loop" ,(v " w1")))
+                   (:for ("x" ,(v "xs"))
+                         ((:let (("m" (:macro "m")) ("loop" ,(v " w1")))
+                                (:include "i" :inherit-blocks nil))))))))
+     ("{% with a = 1 %}{% for x in xs %}{% include 'i' %}{% endfor %}{% endwith %}"
+      ((:let (("a" 1))
+             (:for ("x" ,(v "xs"))
+                   ((:include "i" :inherit-blocks nil :hide ("loop") :hide-scope :inner))))))
+     ("{% for x in xs %}{% with %}{% break %}{% endwith %}{% endfor %}"
+      ((:for ("x" ,(v "xs")) ((:let () (:break)))))
+      :hf-chat))))
+
+(deftest loop-store-syntax-errors
+  ;; Sources are FORMAT controls: ~% is a line break.
+  (dolist (row '(("{% for loop in xs %}{% endfor %}" 1)
+                 ("{% for x in xs %}~%{% set loop = 1 %}{% endfor %}" 2)
+                 ("{% for x in xs %}{% set loop %}L{% endset %}{% endfor %}" 1)
+                 ("{% for x in xs %}{% macro m() %}~%~%{% set loop = 1 %}{% endmacro %}{% endfor %}" 3)
+                 ("{% for x in xs %}{% else %}{% set loop = 1 %}{% endfor %}" 1)
+                 ("~%{% with a, b = 1, 2 %}{% endwith %}" 2)
+                 ("{% with a = 1 %}x" 1)))
+    (destructuring-bind (control line) row
+      (let* ((source (format nil control))
+             (c (handler-case (progn (tp:parse-template :jinja source :name "t") nil)
+                  (tp:template-syntax-error (c) c))))
+        (ok (and c (eql (tp:template-error-line c) line))
+            (format nil "~S at line ~A, got ~A" source line
+                    (and c (tp:template-error-line c))))))))
 
 (deftest positions
   (testing "ops carry (:at line column) of their tag or first character"
