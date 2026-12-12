@@ -14,6 +14,6 @@
    #:jinja-string #:jinja-namespace #:hf-chat-namespace
    ;; environments and chat templates (environment.lisp)
    #:make-jinja-environment #:make-hf-chat-environment
-   #:render-chat-template #:*strftime-now* #:*default-limits*))
+   #:render-chat-template #:*strftime-now* #:*default-limits* #:text-segments))
 
 (in-package #:template-backend-jinja)

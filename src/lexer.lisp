@@ -10,7 +10,8 @@
 ;;;
 ;;; Tokens (TOK): KIND, VALUE, START (offset of its first character).
 ;;;   :text         VALUE the literal text (adjacent text, comments and raw
-;;;                 blocks included, merged; START its first kept character)
+;;;                 blocks included, merged; START its first kept character;
+;;;                 SEGMENTS where each merged source run starts, #19)
 ;;;   :var-begin :block-begin  VALUE the sign (#\- #\+ or NIL); START the "{"
 ;;;   :var-end :block-end
 ;;;   :name :string :integer :float  VALUE a string, string, integer, double
@@ -20,8 +21,11 @@
 ;;;                 signals it when it reaches it, so the first error in
 ;;;                 source order wins, as in Jinja's lazy lexer.
 
-(defstruct (tok (:constructor %tok (kind value start)))
-  kind value start)
+(defstruct (tok (:constructor %tok (kind value start &optional segments)))
+  kind value start
+  ;; :text only: ((TEXT-OFFSET . SOURCE-OFFSET) ...) in order, one per source
+  ;; run merged into VALUE (#19); the first is (0 . START)
+  segments)
 
 (defparameter +operators+
   '("//" "**" "==" "!=" "<=" ">=" "+" "-" "/" "*" "%" "~" "[" "]" "(" ")" "{" "}"
@@ -238,9 +242,14 @@ CONSUMED-NEWLINE-P), or NIL."
                (when (< start end)
                  (let ((last (and (plusp (fill-pointer out)) (aref out (1- (fill-pointer out))))))
                    (if (and last (eq (tok-kind last) :text))
-                       (setf (tok-value last)
+                       (setf (tok-segments last)
+                             (append (tok-segments last)
+                                     (list (cons (length (tok-value last)) start)))
+                             (tok-value last)
                              (concatenate 'string (tok-value last) (subseq src start end)))
-                       (emit :text (subseq src start end) start)))))
+                       (vector-push-extend (%tok :text (subseq src start end) start
+                                                 (list (cons 0 start)))
+                                           out)))))
              (fail (message start)
                (emit :error message start)
                (return-from %lex (values out (%line-starts src))))

@@ -46,9 +46,11 @@
 ;;; strftime_now, dict: each environment's own registry). Everything else
 ;;; is the shared global registry.
 ;;;
-;;; PARSE-TEMPLATE on a JINJA-SYNTAX returns the IR described in parser.lisp.
-;;; It never calls READ or interns symbols. Errors: TEMPLATE-SYNTAX-ERROR with
-;;; NAME, LINE, COLUMN and MESSAGE (parser.lisp, "SYNTAX ERRORS").
+;;; PARSE-TEMPLATE on a JINJA-SYNTAX returns the IR described in parser.lisp,
+;;; and as a second value the text map (parser.lisp "TEXT MAP", read it
+;;; with TEXT-SEGMENTS). It never calls READ or interns symbols. Errors:
+;;; TEMPLATE-SYNTAX-ERROR with NAME, LINE, COLUMN and MESSAGE (parser.lisp,
+;;; "SYNTAX ERRORS").
 
 (defclass jinja-syntax (template-syntax)
   ((keyword :initarg :keyword :initform :jinja :reader jinja-syntax-keyword)

@@ -57,6 +57,18 @@ Since 0.6.0 (template-protocol 0.7.0) names resolve as in Jinja. A call of a nam
 
 A module sees no render data unless imported `with context`. Names starting with `_` are not exported (and `from` refuses them, as Jinja does). A missing module is `template-not-found` (USE-VALUE a source, CONTINUE: the module is undefined). Calling an undefined name or export signals `template-undefined-error` naming it, as Jinja.
 
+## Text positions
+
+Jinja's lexer merges adjacent literal text (around comments, `{% raw %}` and whitespace control) into one `(:text S (:at LINE COLUMN))` op, so the op's one position covers only its first source run. Since 0.7.0 `parse-template` on a Jinja syntax returns a second value, the text map, and `text-segments` reads where each run of a text op came from (#19). The IR and the rendered output are unchanged.
+
+```lisp
+(multiple-value-bind (ir map) (template-protocol:parse-template :jinja (format nil "ab{# c~%d #}ef"))
+  (template-backend-jinja:text-segments map (third ir)))
+;; => ((0 1 1) (2 2 5))   ; "ab" from 1:1, "ef" from 2:5
+```
+
+Each entry is `(OFFSET LINE COLUMN)`: the character at OFFSET of S is at that line and column, the ones after it follow on until the next entry. An op the map does not hold gives `((0 LINE COLUMN))` from its own `(:at …)`.
+
 ## Limits
 
 Chat templates come from model files and users, so both environments are untrusted and get default limits (`*default-limits*`). Crossing one signals `template-limit-exceeded` (CONTINUE lifts that limit for the rest of the render):
@@ -81,7 +93,7 @@ Override per environment (`(make-hf-chat-environment :limits '(:output-size 4000
 
 Brief: cl-stack [`docs/capabilities/template.md`](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/template.md), milestone T1.
 
-Status: 0.6.0, published on GHCR. 0.6.0 moves to template-protocol 0.7.0: Jinja name lookup for calls, `loop` hidden from includes and imports inside a `for`, macros shadowed by locals in an include, `super()` without a parent from the core (#17). 0.5.0 moved to template-protocol 0.6.0: Jinja's block scoping, `self.name()`, `include … without context` and include block isolation (#13, #15). 0.4.0 added imports, macro values and a computed `extends` (#11); 0.3.0 added template inheritance and include (#9).
+Status: 0.7.0, published on GHCR. 0.7.0 adds the text map and `text-segments`: source positions inside merged text (#19). 0.6.0 moved to template-protocol 0.7.0: Jinja name lookup for calls, `loop` hidden from includes and imports inside a `for`, macros shadowed by locals in an include, `super()` without a parent from the core (#17). 0.5.0 moved to template-protocol 0.6.0: Jinja's block scoping, `self.name()`, `include … without context` and include block isolation (#13, #15). 0.4.0 added imports, macro values and a computed `extends` (#11); 0.3.0 added template inheritance and include (#9).
 
 Tests: `cl-repo test --system template-backend-jinja` (or `./check-feature.sh`). The expected outputs under `tests/corpus/` were made once with Jinja 3.1.6 and transformers 5.25.1 by `tools/gen_corpus.py`; the tests never run Python. Gated chat templates (Llama, Gemma) are not in the repo: render them locally with `tools/gen_corpus.py gated DIR` and set `TEMPLATE_JINJA_GATED_DIR=DIR` to test them.
 
