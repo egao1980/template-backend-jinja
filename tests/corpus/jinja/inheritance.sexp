@@ -708,6 +708,13 @@ Ib")
  :templates (:dict ("i" "[{{ loop }}]{{ x }}{{ y }}"))
  :expected "[W]12")
 
+(:case "include-in-loop-in-macro-param-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro w(loop) %}{% for x in [1] %}{% include 'i' %}{% endfor %}{% endmacro %}{{ w('P') }}"
+ :context (:dict ("loop" "D"))
+ :templates (:dict ("i" "[{{ loop }}]"))
+ :expected "[P]")
+
 (:case "include-in-loop-in-with-other"
  :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% with a = 'A' %}{% for x in [1] %}{% include 'i' %}{% endfor %}{% endwith %}"
