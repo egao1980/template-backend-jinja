@@ -96,6 +96,19 @@ signals, as (limit value) or NIL."
       (ok (every-hit-p (limit-hit source) expected)
           (format nil "~A: ~S" description expected)))))
 
+(deftest self-include-stops-under-the-defaults
+  (testing "a template including itself hits :include-depth, not the control stack"
+    (dolist (syntax +presets+)
+      (dolist (mode +modes+)
+        (let* ((env (preset-env syntax :loader (tp:make-string-loader
+                                                '(("self" . "x{% include 'self' %}")))))
+               (c (first-condition (lambda () (render-with mode syntax "{% include 'self' %}"
+                                                           :env env))
+                                   'tp:template-limit-exceeded)))
+          (ok (and c (eq (tp:template-error-limit c) :include-depth)
+                   (eql (tp:template-error-limit-value c) 64))
+              (format nil "~(~A ~A~)" syntax mode)))))))
+
 (deftest sum-concatenation-is-limited
   ;; sum's start must be a list to concatenate lists (Python's sum).
   (ok (every-hit-p (limit-hit "{{ [range(100000), range(100000)] | sum(start=[]) | length }}"

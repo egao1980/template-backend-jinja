@@ -22,6 +22,11 @@ chat templates through transformers' render_jinja_template, the function
 apply_chat_template calls. strftime_now reads a fixed clock: 2026-07-04
 09:05:03.
 
+A case may give other templates (:templates, a DictLoader) for include and
+extends; a missing one is recorded as :not-found with the names Jinja tried. A
+case marked :gap renders differently in template-protocol today (the issue
+named); the tests skip and count it.
+
 Output format (read by tests/support.lisp): Lisp forms, one per case. Values:
 dict (:dict (KEY VALUE)...), list #(...), True :true, False :false,
 None :null, str "...", int, float as a double (1.5d0).
@@ -103,11 +108,13 @@ def hf_env():
     return c._cached_compile_jinja_template("x").environment
 
 
-def jinja_env(trim, lstrip, keep, loopcontrols):
-    """Plain Jinja: its defaults, in its sandbox (the :untrusted profile)."""
+def jinja_env(trim, lstrip, keep, loopcontrols, templates=None):
+    """Plain Jinja: its defaults, in its sandbox (the :untrusted profile).
+    TEMPLATES (name -> source) are what include / extends reach."""
     return jinja2.sandbox.SandboxedEnvironment(
         trim_blocks=trim, lstrip_blocks=lstrip, keep_trailing_newline=keep,
-        extensions=[jinja2.ext.loopcontrols] if loopcontrols else [])
+        extensions=[jinja2.ext.loopcontrols] if loopcontrols else [],
+        loader=jinja2.DictLoader(templates or {}))
 
 
 # ---------------------------------------------------------------- jinja corpus
@@ -124,6 +131,7 @@ MSGS = [{"role": "system", "content": "Be brief."},
         {"role": "user", "content": "Bye"}]
 
 GROUPS = {}
+GAPS = {}  # group -> {case name: issue}: Jinja's output, not yet expressible in the IR
 
 
 def group(name):
@@ -420,7 +428,124 @@ group("globals")([
     ("raise-exception-concat", "{% for m in messages %}{% if m.role not in ['user', 'assistant'] %}{{ raise_exception('Unexpected role: ' + m.role) }}{% endif %}{% endfor %}", {"messages": MSGS}, {"syntax": "hf-chat"}),
 ])
 
+# Template inheritance and include (template-backend-jinja#9). Options:
+# "templates", the other templates by name (a DictLoader); the case's own
+# template renders with from_string. Cases Jinja renders differently from
+# what template-protocol 0.4.0 can express name the gap in GAPS: the test
+# skips them and counts them.
+
+BASE = "<title>{% block title %}Site{% endblock %}</title>\n<main>{% block body %}empty{% endblock %}</main>\n"
+LAYOUT = {"base.html": BASE}
+
+INHERITANCE_GAPS = {
+    "block-unscoped-in-loop": "template-protocol#22",
+    "self-ancestor-block": "template-protocol#23",
+    "super-no-parent": "template-protocol#23",
+    "include-in-override-same-block": "template-protocol#21",
+    "include-sees-macros": "template-protocol#24",
+}
+
+GAPS["inheritance"] = INHERITANCE_GAPS
+
+group("inheritance")([
+    ("extends-default-blocks", "{% extends 'base.html' %}", {}, {"templates": LAYOUT}),
+    ("extends-override", "{% extends 'base.html' %}{% block title %}Home{% endblock %}", {},
+     {"templates": LAYOUT}),
+    ("extends-both-blocks",
+     "{% extends 'base.html' %}\n{% block body %}Hi {{ user }}{% endblock %}\n{% block title %}T{% endblock %}\n",
+     {"user": "Ann"}, {"templates": LAYOUT}),
+    ("extends-text-outside-blocks-dropped",
+     "{% extends 'base.html' %}junk{{ user }}{% block title %}T{% endblock %}more", {"user": "x"},
+     {"templates": LAYOUT}),
+    ("extends-text-before-tag-kept", "pre {% extends 'base.html' %}{% block title %}T{% endblock %}", {},
+     {"templates": LAYOUT}),
+    ("extends-trim-lstrip",
+     "{% extends 'base.html' %}\n{% block title %}\n  T\n{% endblock %}\n  {% block body %}\n  B\n  {% endblock %}\n",
+     {}, {"templates": LAYOUT, "trim": True, "lstrip": True}),
+    ("extends-set-before", "{% set who = 'Bo' %}{% extends 'base.html' %}{% block body %}{{ who }}{% endblock %}",
+     {}, {"templates": LAYOUT}),
+    ("extends-set-after", "{% extends 'base.html' %}{% set who = 'Cy' %}{% block body %}{{ who }}{% endblock %}",
+     {}, {"templates": LAYOUT}),
+    ("extends-parent-sees-child-set", "{% extends 'p' %}{% set v = 5 %}", {},
+     {"templates": {"p": "v={{ v }}{% block b %}{% endblock %}"}}),
+    ("extends-output-in-tags-dropped",
+     "{% extends 'base.html' %}{% for i in [1, 2] %}X{% endfor %}{% if true %}Y{% endif %}", {},
+     {"templates": LAYOUT}),
+    ("extends-block-in-if", "{% extends 'base.html' %}{% if false %}{% block title %}In if{% endblock %}{% endif %}",
+     {}, {"templates": LAYOUT}),
+    ("extends-block-only-in-child", "{% extends 'base.html' %}{% block extra %}never{% endblock %}", {},
+     {"templates": LAYOUT}),
+    ("extends-render-data", "{% extends 'p' %}{% block b %}[{{ x }}]{% endblock %}", {"x": 7},
+     {"templates": {"p": "{{ x }}{% block b %}{% endblock %}"}}),
+    ("extends-macro-in-override",
+     "{% extends 'base.html' %}{% macro em(t) %}*{{ t }}*{% endmacro %}{% block title %}{{ em('M') }}{% endblock %}",
+     {}, {"templates": LAYOUT}),
+    ("extends-three-levels", "{% extends 'mid' %}{% block a %}C{{ super() }}{% endblock %}", {},
+     {"templates": {"base": "[{% block a %}B{% endblock %}|{% block b %}b{% endblock %}]",
+                    "mid": "{% extends 'base' %}{% block a %}M{{ super() }}{% endblock %}{% block b %}m{% endblock %}"}}),
+    ("extends-nested-blocks", "{% extends 'p' %}{% block inner %}X{% endblock %}", {},
+     {"templates": {"p": "{% block outer %}<{% block inner %}I{% endblock %}>{% endblock %}"}}),
+    ("extends-override-outer-keeps-inner",
+     "{% extends 'p' %}{% block outer %}({% block inner %}J{% endblock %}){% endblock %}", {},
+     {"templates": {"p": "{% block outer %}<{% block inner %}I{% endblock %}>{% endblock %}"}}),
+    ("extends-block-sees-parent-loop", "{% extends 'p' %}{% block item %}<{{ i }}>{% endblock %}", {},
+     {"templates": {"p": "{% for i in [1, 2] %}{% block item scoped %}{{ i }}{% endblock %}{% endfor %}"}}),
+    ("super-call", "{% extends 'base.html' %}{% block title %}{{ super() }} - Home{% endblock %}", {},
+     {"templates": LAYOUT}),
+    ("super-filtered", "{% extends 'base.html' %}{% block title %}{{ super() | upper }}{% endblock %}", {},
+     {"templates": LAYOUT}),
+    ("super-twice", "{% extends 'base.html' %}{% block title %}{{ super() }}{{ super() }}{% endblock %}", {},
+     {"templates": LAYOUT}),
+    ("super-in-loop", "{% extends 'base.html' %}{% block title %}{% for i in [1, 2] %}{{ super() }}{% endfor %}{% endblock %}",
+     {}, {"templates": LAYOUT}),
+    ("super-no-parent", "{% block b %}[{{ super() }}]{% endblock %}", {}, {}),
+    ("block-standalone", "a{% block b %}B{% endblock %}c", {}, {}),
+    ("block-endblock-name", "{% block b %}B{% endblock b %}", {}, {}),
+    ("block-sees-top-level-set", "{% set v = 1 %}{% block b %}[{{ v }}]{% endblock %}", {}, {}),
+    ("block-scoped-in-loop", "{% for i in [1, 2] %}{% block b scoped %}[{{ i }}]{% endblock %}{% endfor %}", {}, {}),
+    ("block-unscoped-in-loop", "{% for i in [1, 2] %}{% block b %}[{{ i }}]{% endblock %}{% endfor %}", {}, {}),
+    ("block-required-overridden", "{% extends 'p' %}{% block t %}X{% endblock %}", {},
+     {"templates": {"p": "<{% block t required %}{% endblock %}>"}}),
+    ("self-block", "{% block t %}T{% endblock %}|{{ self.t() }}|{{ self.t() | lower }}", {}, {}),
+    ("self-block-before-definition", "{{ self.t() }}|{% block t %}T{% endblock %}", {}, {}),
+    ("self-block-overridden", "{% extends 'p' %}{% block t %}C{% endblock %}", {},
+     {"templates": {"p": "{% block t %}P{% endblock %}={{ self.t() }}"}}),
+    ("self-ancestor-block", "{% extends 'base.html' %}{% block body %}{{ self.title() }}{% endblock %}", {},
+     {"templates": LAYOUT}),
+    ("include", "a{% include 'i' %}c", {}, {"templates": {"i": "B"}}),
+    ("include-sees-data", "{% include 'i' %}", {"x": 1}, {"templates": {"i": "x={{ x }}"}}),
+    ("include-sees-locals", "{% set y = 2 %}{% for z in [3] %}{% include 'i' %}{% endfor %}", {"x": 1},
+     {"templates": {"i": "[{{ x }}|{{ y }}|{{ z }}]"}}),
+    ("include-with-context", "{% set y = 2 %}{% include 'i' with context %}", {},
+     {"templates": {"i": "[{{ y }}]"}}),
+    ("include-in-macro", "{% macro m(a) %}{% include 'i' %}{% endmacro %}{{ m(3) }}{{ m(4) }}", {},
+     {"templates": {"i": "[{{ a }}]"}}),
+    ("include-set-does-not-leak", "{% set y = 2 %}{% include 'i' %}{{ y }}", {},
+     {"templates": {"i": "{% set y = 9 %}{{ y }}"}}),
+    ("include-variable-name", "{% include name %}", {"name": "i"}, {"templates": {"i": "I"}}),
+    ("include-list", "{% include ['missing', 'i2', 'i'] %}", {}, {"templates": {"i": "I", "i2": "I2"}}),
+    ("include-ignore-missing", "a{% include 'missing' ignore missing %}b", {}, {}),
+    ("include-ignore-missing-with-context", "a{% include 'i' ignore missing with context %}b", {},
+     {"templates": {"i": "I"}}),
+    ("include-missing", "a{% include 'missing' %}b", {}, {}),
+    ("include-list-missing", "{% include ['m1', 'm2'] %}", {}, {}),
+    ("include-nested", "{% include 'i' %}", {}, {"templates": {"i": "<{% include 'j' %}>", "j": "J"}}),
+    ("include-own-blocks", "{% include 'i' %}", {}, {"templates": {"i": "{% block b %}I{% endblock %}"}}),
+    ("include-in-override", "{% extends 'base.html' %}{% block body %}{% include 'card' %}{% endblock %}",
+     {"user": "Di"}, {"templates": {**LAYOUT, "card": "[card {{ user }}]"}}),
+    ("include-in-override-same-block", "{% extends 'base.html' %}{% block title %}{% include 'i' %}{% endblock %}",
+     {}, {"templates": {**LAYOUT, "i": "{% block title %}I{% endblock %}"}}),
+    ("include-trim-lstrip", "a\n  {% include 'i' %}\nb", {}, {"templates": {"i": "I\n"}, "trim": True, "lstrip": True}),
+    ("include-sees-macros", "{% macro m() %}M{% endmacro %}{% include 'i' %}", {}, {"templates": {"i": "{{ m() }}"}}),
+    ("extends-missing", "{% extends 'missing' %}", {}, {}),
+])
+
+
 group("syntax-errors")([
+    ("block-defined-twice", "{% block a %}{% endblock %}\n{% block a %}{% endblock %}", {}, {}),
+    ("block-unclosed", "x\n{% block a %}y", {}, {}),
+    ("endblock-wrong-name", "{% block a %}x\n{% endblock b %}", {}, {}),
+    ("block-name-missing", "{% block %}{% endblock %}", {}, {}),
     ("unknown-tag", "line1\n{% frobnicate %}", {}, {}),
     ("stray-endif", "a\nb\n{% endif %}", {}, {}),
     ("stray-endfor", "{% if x %}\n{% endfor %}", {}, {}),
@@ -453,14 +578,14 @@ def undefined_name(message):
 def render_case(template, context, o):
     """(kind, value): ('expected', str), ('error', message: a TemplateError's or a
     TypeError's),
-    ('undefined-error', name), ('syntax-error', line) or ('compile-error',
+    ('undefined-error', name), ('not-found', names tried), ('syntax-error', line) or ('compile-error',
     Python's SyntaxError message)."""
     try:
         if o.get("syntax") == "hf-chat":
             t = chat_utils()._cached_compile_jinja_template(template)
         else:
             t = jinja_env(o.get("trim", False), o.get("lstrip", False), o.get("keep", False),
-                          o.get("loop", False)).from_string(template)
+                          o.get("loop", False), o.get("templates")).from_string(template)
     except jinja2.TemplateSyntaxError as e:
         return "syntax-error", e.lineno
     except SyntaxError as e:
@@ -470,6 +595,11 @@ def render_case(template, context, o):
         return "compile-error", e.msg
     try:
         return "expected", t.render(**context)
+    except jinja2.TemplatesNotFound as e:
+        # include of a list: the names tried, in order.
+        return "not-found", list(e.templates)
+    except jinja2.TemplateNotFound as e:
+        return "not-found", [e.name]
     except jinja2.UndefinedError as e:
         return "undefined-error", undefined_name(e.message)
     except jinja2.exceptions.SecurityError as e:
@@ -509,9 +639,14 @@ def gen_jinja():
                 assert kind in ("syntax-error", "compile-error"), (name, kind, value)
             else:
                 assert kind not in ("syntax-error", "compile-error"), (name, value)
+            extra = ""
+            if o.get("templates"):
+                extra += f" :templates {sx(o['templates'])}\n"
+            if name in GAPS.get(gname, {}):
+                extra += f" :gap {sx_string(GAPS[gname][name])}\n"
             lines.append(f"(:case {sx_string(name)}\n :syntax {options_sexp(o)}\n"
                          f" :template {sx_string(template)}\n :context {sx(context)}\n"
-                         f" :{kind} {sx(value)})\n")
+                         f"{extra} :{kind} {sx(value)})\n")
             total += 1
         with open(os.path.join(out_dir, gname + ".sexp"), "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(lines))

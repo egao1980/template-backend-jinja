@@ -163,6 +163,33 @@
 ;;;   an unterminated string literal   its opening quote
 ;;;   an expression ending too early   the closing "}}" or "%}"
 
+;;; INHERITANCE (template-backend-jinja#9; template-protocol 0.3.0 :include,
+;;; :block, :call-super). Templates come from the environment's loader.
+;;;   {% block b [scoped] [required] %}X{% endblock [b] %}
+;;;                  (:block "b" . X'). A name is defined once (else a
+;;;                  syntax error at the second tag). Scoped and unscoped
+;;;                  blocks lower alike: the body sees the variables at its
+;;;                  site (Jinja's unscoped block sees only top-level ones;
+;;;                  template-protocol#22). required is accepted, not checked.
+;;;   super()        inside a block body (no macro between): (:call-super) as
+;;;                  a whole output, (:capture (:call-super)) elsewhere.
+;;;                  Outside a block it is the global "super" (refused).
+;;;   self.b()       (:block "b" . B'), B' this template's own body of block
+;;;                  b, else empty (an ancestor's body: template-protocol#23);
+;;;                  in an expression (:capture (:block …)).
+;;;   {% include E [ignore missing] [with context] %}
+;;;                  (:include E' [:ignore-missing t]). E a name, a variable
+;;;                  or a list (the first one found). without context is a
+;;;                  syntax error for now (template-protocol#24).
+;;;   {% extends "p" %}  a string literal, at the top level, once (else a
+;;;                  syntax error; a computed parent: template-protocol#20).
+;;;                  The body becomes: the ops before the tag, the top-level
+;;;                  :set / :set-attr ops after it (Jinja runs them, prints
+;;;                  nothing else), then (:include "p" :blocks ((NAME .
+;;;                  BODY')...)) of every block of the template at any depth.
+;;;                  So output before the tag renders, as in Jinja, and the
+;;;                  parent and the overrides see the child's top-level sets.
+
 ;;; ---- Parser state (bound by %PARSE-JINJA for one parse) ----
 
 (defvar *toks*)                         ; the token vector (lexer.lisp)
@@ -178,6 +205,15 @@ the definition and recursive calls lower as macro calls).")
 RECURSIVE-P), :macro, :call-body, :generation, :set-block.")
 (defvar *macros* '()
   "Macro header entries, most recently completed first.")
+
+(defvar *block-names* '()
+  "Names of the {% block %} tags parsed so far (a name may be defined once).")
+
+(defvar *extends* nil
+  "T once a {% extends %} tag has been parsed.")
+
+(defvar *nested* nil
+  "T inside the body of any block tag (if, for, block, macro …).")
 
 (defun %pos (tok)
   (%offset-position *line-starts* (tok-start tok)))
@@ -259,11 +295,13 @@ conditions. See the file header."
     (let* ((*toks* tokens) (*ix* 0) (*syntax* syntax) (*name* name)
            (*line-starts* line-starts)
            (*macro-names* (%scan-macro-names tokens))
-           (*frames* '()) (*macros* '()))
-      (let ((body (%parse-body '() nil)))
-        `(:template (:syntax ,(jinja-syntax-keyword syntax)
-                     ,@(when *macros* `(:macros ,(reverse *macros*))))
-          ,@body)))))
+           (*frames* '()) (*macros* '()) (*block-names* '()) (*extends* nil)
+           (*nested* nil))
+      (let* ((body (%parse-body '() nil))
+             (template `(:template (:syntax ,(jinja-syntax-keyword syntax)
+                                            ,@(when *macros* `(:macros ,(reverse *macros*))))
+                                   ,@(%lower-extends body))))
+        (%resolve-self-blocks template (%block-definitions template))))))
 
 ;;; ---- Bodies and statements ----
 
@@ -303,7 +341,8 @@ unclosed block, reported at OPEN."
   "The rest of a tag (its %}) and the body up to END-NAMES, with FRAME pushed."
   (%accept-op ":")
   (%expect-kind :block-end)
-  (let ((*frames* (if frame (cons frame *frames*) *frames*)))
+  (let ((*frames* (if frame (cons frame *frames*) *frames*))
+        (*nested* t))
     (%parse-body end-names open)))
 
 (defun %parse-statement (begin)
@@ -317,6 +356,9 @@ unclosed block, reported at OPEN."
             ((string= name "set") (%parse-set begin))
             ((string= name "macro") (%parse-macro begin))
             ((string= name "call") (%parse-call-block begin))
+            ((string= name "block") (%parse-block begin))
+            ((string= name "extends") (%parse-extends begin))
+            ((string= name "include") (%parse-include begin))
             ((and (member name '("break" "continue") :test #'string=)
                   (jinja-syntax-loop-controls *syntax*))
              (%advance)
@@ -447,11 +489,105 @@ names (in parentheses or not) → a string or a list of strings."
                 ,@(when params `(:caller-params ,params))
                 ,(%at begin))))))
 
+(defun %parse-block (begin)
+  (%advance)
+  (let ((name (%expect-name)))
+    (when (member name *block-names* :test #'string=)
+      (%fail begin "block '~A' defined twice" name))
+    (push name *block-names*)
+    (%accept-name "scoped")
+    (%accept-name "required")
+    (let ((body (%parse-statements '("endblock") begin (list :block name))))
+      (%accept-name name)
+      `(:block ,name ,@body ,(%at begin)))))
+
+(defun %parse-extends (begin)
+  (%advance)
+  (let* ((tok (%cur))
+         (parent (%parse-expression)))
+    (cond ((not (stringp parent))
+           (%fail tok "extends takes a string literal; a computed parent is not supported yet (template-protocol#20)"))
+          (*nested*
+           (%fail begin "extends inside another tag is not supported yet (template-protocol#20)"))
+          (*extends*
+           (%fail begin "extended multiple times")))
+    (setf *extends* t)
+    `(:%extends ,parent ,(%at begin))))
+
+(defun %parse-include (begin)
+  (%advance)
+  (let ((name (%parse-expression))
+        (ignore-missing nil))
+    (when (and (%name-p (%cur) "ignore") (%name-p (%look) "missing"))
+      (%advance) (%advance)
+      (setf ignore-missing t))
+    (when (and (%name-p (%cur) "with" "without") (%name-p (%look) "context"))
+      (let ((tok (%advance)))
+        (%advance)
+        (when (string= (tok-value tok) "without")
+          (%fail tok "include without context is not supported yet (template-protocol#24)"))))
+    `(:include ,name ,@(when ignore-missing '(:ignore-missing t)) ,(%at begin))))
+
+(defun %at-form-p (x)
+  (and (consp x) (eq (car x) :at)))
+
+(defun %block-body (block)
+  "The ops of (:block NAME . OPS [(:at …)]), its own position removed."
+  (remove-if #'%at-form-p (cddr block)))
+
+(defun %block-definitions (form)
+  "Every (:block NAME …) op in FORM at any depth, in source order: an alist
+(NAME . BODY)."
+  (let ((found '()))
+    (labels ((walk (x)
+               (when (consp x)
+                 (when (and (eq (car x) :block) (stringp (second x)))
+                   (push (cons (second x) (%block-body x)) found))
+                 (mapc #'walk x))))
+      (walk form))
+    (nreverse found)))
+
+(defun %lower-extends (body)
+  "BODY with its top-level {% extends %} marker lowered (INHERITANCE)."
+  (let ((at (position-if (lambda (op) (and (consp op) (eq (car op) :%extends))) body)))
+    (if (null at)
+        body
+        (destructuring-bind (parent position) (rest (nth at body))
+          (let ((overrides (%block-definitions body)))
+            `(,@(subseq body 0 at)
+              ,@(remove-if-not (lambda (op) (member (car op) '(:set :set-attr)))
+                               (nthcdr (1+ at) body))
+              (:include ,parent ,@(when overrides `(:blocks ,overrides)) ,position)))))))
+
+(defun %resolve-self-blocks (form definitions &optional visiting)
+  "FORM with each (:%self-block NAME [(:at …)]) replaced by (:block NAME .
+BODY), BODY this template's own definition of NAME (DEFINITIONS), else
+empty."
+  (cond ((atom form) form)
+        ((eq (car form) :%self-block)
+         (let* ((name (second form))
+                (body (unless (member name visiting :test #'string=)
+                        (cdr (assoc name definitions :test #'string=)))))
+           `(:block ,name
+                    ,@(%resolve-self-blocks body definitions (cons name visiting))
+                    ,@(remove-if-not #'%at-form-p (cddr form)))))
+        (t (mapcar (lambda (x) (%resolve-self-blocks x definitions visiting)) form))))
+
+(defun %innermost-block-p ()
+  "Is the parse inside a {% block %} body, with no macro between?"
+  (dolist (f *frames* nil)
+    (cond ((eq f :macro) (return nil))
+          ((and (consp f) (eq (car f) :block)) (return t)))))
+
 (defun %output-op (expr at)
   "The op of {{ EXPR }} (header, OUTPUT)."
   (cond ((stringp expr) `(:value ,expr ,at))
         ((and (consp expr) (eq (car expr) :call-expr))
          `(:call ,(second expr) ,(third expr) ,at))
+        ((and (consp expr) (eq (car expr) :capture) (= (length expr) 2)
+              (consp (second expr))
+              (member (car (second expr)) '(:call-super :%self-block)))
+         (append (second expr) (list at)))
         ((and (consp expr) (eq (car expr) :global)
               (string= (second expr) "raise_exception")
               (eq (jinja-syntax-runtime *syntax*) :hf-chat)
@@ -696,12 +832,16 @@ names (in parentheses or not) → a string or a list of strings."
 (defun %innermost-for-recursive-p ()
   (dolist (f *frames* nil)
     (cond ((eq f :macro) (return nil))
+          ((and (consp f) (eq (car f) :block)) (return nil))
           ((and (consp f) (member (car f) '(:for :for-else))) (return (second f))))))
 
 (defun %lower-call (callee args tok)
   "A call's lowering (header, EXPRESSIONS): method, macro, caller, loop,
-namespace / dict, or global."
-  (cond ((and (consp callee) (eq (car callee) :get) (stringp (third callee)))
+super, self.block, namespace / dict, or global."
+  (cond ((and (null args) (consp callee) (eq (car callee) :get)
+              (equal (second callee) '(:var "self")) (stringp (third callee)))
+         `(:capture (:%self-block ,(third callee))))
+        ((and (consp callee) (eq (car callee) :get) (stringp (third callee)))
          `(:method ,(second callee) ,(third callee) ,@args))
         ((not (and (consp callee) (eq (car callee) :var)))
          (%fail tok "only names and methods can be called here"))
@@ -710,6 +850,8 @@ namespace / dict, or global."
            (cond ((member n *macro-names* :test #'string=) `(:call-expr ,n ,args))
                  ((and (string= n "caller") (member :macro *frames*))
                   `(:call-expr "caller" ,args))
+                 ((and (string= n "super") (null args) (%innermost-block-p))
+                  '(:capture (:call-super)))
                  ((and (string= n "loop") (= (length args) 1) (not (%kw-p (first args)))
                        (%innermost-for-recursive-p))
                   `(:recurse ,(first args)))

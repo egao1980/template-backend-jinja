@@ -1,6 +1,6 @@
 # template-backend-jinja
 
-A Jinja front end for [template-protocol](https://github.com/egao1980/template-protocol) 0.2.4. It parses Jinja 3.1 source into the template IR, so any template-protocol emitter can render it. Jinja's scoping, `namespace()`, block `set`, macro calls in expressions, call blocks with parameters and recursive loops map straight onto the 0.2.0 IR. The first target is Hugging Face chat templates, rendered byte for byte as transformers' `apply_chat_template` does.
+A Jinja front end for [template-protocol](https://github.com/egao1980/template-protocol) 0.4.0. It parses Jinja 3.1 source into the template IR, so any template-protocol emitter can render it. Jinja's scoping, `namespace()`, block `set`, macro calls in expressions, call blocks with parameters and recursive loops map straight onto the 0.2.0 IR. The first target is Hugging Face chat templates, rendered byte for byte as transformers' `apply_chat_template` does.
 
 Loading the system registers two syntaxes:
 
@@ -21,6 +21,23 @@ It also registers the filters, tests, and string and dict methods that chat temp
 ;; => "<|user|>Hi"
 ```
 
+## Inheritance and include
+
+`extends`, `block`, `super()`, `self.name()` and `include` (`ignore missing`, a list of names, `with context`) lower onto template-protocol's `:include` and `:block`. Templates come from the environment's `:loader`:
+
+```lisp
+(let ((env (template-backend-jinja:make-jinja-environment
+            :loader (template-protocol:make-string-loader
+                     '(("base.html" . "<title>{% block title %}Site{% endblock %}</title>"))))))
+  (template-protocol:render-template
+   (template-protocol:compile-template
+    "{% extends 'base.html' %}{% block title %}{{ super() }} - Home{% endblock %}" :env env)
+   nil))
+;; => "<title>Site - Home</title>"
+```
+
+A missing template signals `template-not-found` (USE-VALUE a source, CONTINUE renders nothing). Not yet: a computed `extends` and `import` (template-protocol#20), `include … without context` (a syntax error for now, #24). Jinja renders a few cases differently today: unscoped blocks see the site's loop variables (#22), `self.name()` of a block only an ancestor defines renders empty (#23), an include inside an override of the same block (#21). The corpus records them as gaps.
+
 ## Limits
 
 Chat templates come from model files and users, so both environments are untrusted and get default limits (`*default-limits*`). Crossing one signals `template-limit-exceeded` (CONTINUE lifts that limit for the rest of the render):
@@ -32,6 +49,7 @@ Chat templates come from model files and users, so both environments are untrust
 | `:output-size` | 16000000 | characters written |
 | `:value-size` | 16000000 | characters or elements of one string or list built by `*`, `+`, `~`, `join`, `str.join`, `indent`, `replace`, `sum`, `tojson(indent=)`; checked before building it |
 | `:integer-digits` | 4300 | digits of an integer built by `*` or `**` (Python's `int_max_str_digits`) |
+| `:include-depth` | 64 | nesting of `include` and `extends` (a template including itself stops here) |
 
 The committed chat templates and the Jinja corpus use at most 25 loop iterations, recursion depth 4, 2249 output characters, a 1556-character value and 4-digit integers. The defaults are sized for real conversations: a template walking 10000 messages several times, a 1M-token prompt (about 4 characters a token) four times over. `range()` keeps Jinja's sandbox rule: more than 100000 items is a `template-render-error` ("Range too big").
 
@@ -44,7 +62,7 @@ Override per environment (`(make-hf-chat-environment :limits '(:output-size 4000
 
 Brief: cl-stack [`docs/capabilities/template.md`](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/template.md), milestone T1.
 
-Status: **T1 contract** (team-solve). The syntaxes, classes, environments and registry entries are in place; the parser and the runtime functions are stubbed, and the tests fail until they are implemented. Not published yet.
+Status: 0.3.0, published on GHCR. 0.3.0 adds template inheritance and include (#9).
 
 Tests: `cl-repo test --system template-backend-jinja` (or `./check-feature.sh`). The expected outputs under `tests/corpus/` were made once with Jinja 3.1.6 and transformers 5.25.1 by `tools/gen_corpus.py`; the tests never run Python. Gated chat templates (Llama, Gemma) are not in the repo: render them locally with `tools/gen_corpus.py gated DIR` and set `TEMPLATE_JINJA_GATED_DIR=DIR` to test them.
 
