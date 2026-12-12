@@ -541,6 +541,95 @@ group("inheritance")([
 ])
 
 
+# Imports, macro values and computed extends (template-backend-jinja#11;
+# template-protocol 0.5.0 :import, :macro, callee expressions). Not here:
+# {% extends [a, b] %}, which Jinja 3.1.6 refuses at render time (its template
+# cache keys on the list: TypeError); the backend takes the first name the
+# loader has (tests/parser-test.lisp, imports-and-macro-values).
+
+FORMS = ("{% macro input(name, value='') %}<input name=\"{{ name }}\" value=\"{{ value }}\">{% endmacro %}\n"
+         "{% macro dialog(title) %}<dialog>{{ title }}:{{ caller() }}</dialog>{% endmacro %}\n"
+         "{% macro row(label) %}[{{ label }}|{{ input(label) }}]{% endmacro %}\n"
+         "{% set version = '1.2' %}{% set _secret = 's' %}forms loaded\n")
+CTX = "{% macro m() %}[{{ x }}]{% endmacro %}{% set seen = x %}"
+GREET = "{% set greeting = 'hi' %}{% macro g(n) %}{{ greeting }} {{ n }}{% endmacro %}"
+LIBS = {"forms": FORMS, "ctx": CTX, "greet": GREET,
+        "outer": "{% import 'greet' as gr %}{% macro twice(n) %}{{ gr.g(n) }}/{{ gr.g(n) }}{% endmacro %}",
+        "base.html": BASE}
+
+GAPS["imports"] = {
+    "from-import-missing-name-called": "template-protocol#27",
+}
+
+group("imports")([
+    ("import-call", "{% import 'forms' as f %}{{ f.input('user') }}", {}, {"templates": LIBS}),
+    ("import-call-kw", "{% import 'forms' as f %}{{ f.input('user', value='ann') }}|{{ f.input(name='n') }}", {},
+     {"templates": LIBS}),
+    ("import-exported-set", "{% import 'forms' as f %}{{ f.version }}", {}, {"templates": LIBS}),
+    ("import-module-string", "{% import 'forms' as f %}[{{ f }}]", {}, {"templates": LIBS}),
+    ("import-missing-export", "{% import 'forms' as f %}[{{ f.nope }}][{{ f.nope is defined }}]", {},
+     {"templates": LIBS}),
+    ("import-private-not-exported", "{% import 'forms' as f %}[{{ f._secret is defined }}]", {},
+     {"templates": LIBS}),
+    ("import-macro-calls-sibling", "{% import 'forms' as f %}{{ f.row('a') }}", {}, {"templates": LIBS}),
+    ("import-macro-sees-module-set", "{% import 'greet' as gr %}{{ gr.g('Bo') }}", {}, {"templates": LIBS}),
+    ("import-nested", "{% import 'outer' as o %}{{ o.twice(1) }}", {}, {"templates": LIBS}),
+    ("import-call-filtered", "{% import 'forms' as f %}{{ f.input('u') | upper }}", {}, {"templates": LIBS}),
+    ("import-call-in-condition", "{% import 'forms' as f %}{{ ok and f.input('u') }}|{{ f.input('v') if ok else 'no' }}",
+     {"ok": False}, {"templates": LIBS}),
+    ("import-call-block", "{% import 'forms' as f %}{% call f.dialog('T') %}body {{ x }}{% endcall %}", {"x": 1},
+     {"templates": LIBS}),
+    ("import-variable-name", "{% import name as f %}{{ f.version }}", {"name": "forms"}, {"templates": LIBS}),
+    ("import-missing", "a{% import 'missing' as f %}b", {}, {"templates": LIBS}),
+    ("import-without-context-default", "{% import 'ctx' as c %}{{ c.m() }}|{{ c.seen }}", {"x": 1},
+     {"templates": LIBS}),
+    ("import-without-context-explicit", "{% import 'ctx' as c without context %}{{ c.m() }}", {"x": 1},
+     {"templates": LIBS}),
+    ("import-with-context", "{% import 'ctx' as c with context %}{{ c.m() }}|{{ c.seen }}", {"x": 1},
+     {"templates": LIBS}),
+    ("import-with-context-sees-set", "{% set x = 2 %}{% import 'ctx' as c with context %}{{ c.m() }}", {"x": 1},
+     {"templates": LIBS}),
+    ("import-in-macro", "{% macro w() %}{% import 'forms' as f %}{{ f.input('m') }}{% endmacro %}{{ w() }}", {},
+     {"templates": LIBS}),
+    ("import-in-loop", "{% for n in ['a', 'b'] %}{% import 'forms' as f %}{{ f.input(n) }}{% endfor %}", {},
+     {"templates": LIBS}),
+    ("import-trim-lstrip", "{% import 'forms' as f %}\n  {{ f.input('t') }}\n", {},
+     {"templates": LIBS, "trim": True, "lstrip": True}),
+    ("from-import", "{% from 'forms' import input %}{{ input('a') }}", {}, {"templates": LIBS}),
+    ("from-import-as", "{% from 'forms' import input as i, dialog %}{{ i('a') }}{% call dialog('D') %}x{% endcall %}",
+     {}, {"templates": LIBS}),
+    ("from-import-set-value", "{% from 'forms' import version, input as i %}{{ version }}", {}, {"templates": LIBS}),
+    ("from-import-missing-name", "{% from 'forms' import nope %}[{{ nope is defined }}]", {}, {"templates": LIBS}),
+    ("from-import-missing-name-called", "{% from 'forms' import nope %}{{ nope() }}", {}, {"templates": LIBS}),
+    ("from-import-with-context", "{% from 'ctx' import m with context %}{{ m() }}", {"x": 3}, {"templates": LIBS}),
+    ("from-import-without-context", "{% from 'ctx' import m %}{{ m() }}", {"x": 3}, {"templates": LIBS}),
+    ("from-import-missing-template", "{% from 'missing' import a %}x", {}, {"templates": LIBS}),
+    ("macro-value-set", "{% macro m(x) %}<{{ x }}>{% endmacro %}{% set f = m %}{{ f(1) }}", {}, {}),
+    ("macro-value-argument",
+     "{% macro twice(f, x) %}{{ f(x) }}{{ f(x) }}{% endmacro %}{% macro m(x) %}<{{ x }}>{% endmacro %}{{ twice(m, 1) }}",
+     {}, {}),
+    ("macro-value-imported-argument",
+     "{% import 'forms' as f %}{% macro apply(g) %}{{ g('q') }}{% endmacro %}{{ apply(f.input) }}", {},
+     {"templates": LIBS}),
+    ("macro-value-loop", "{% macro a() %}A{% endmacro %}{% macro b() %}B{% endmacro %}{% for g in [a, b] %}{{ g() }}{% endfor %}",
+     {}, {}),
+    ("macro-value-truthy", "{% macro m() %}{% endmacro %}{% if m %}yes{% endif %}", {}, {}),
+    ("macro-value-module-truthy", "{% import 'forms' as f %}{% if f and f.input %}yes{% endif %}", {},
+     {"templates": LIBS}),
+    ("import-in-child-template",
+     "{% extends 'base.html' %}{% import 'forms' as f %}{% block body %}{{ f.input('b') }}{% endblock %}", {},
+     {"templates": LIBS}),
+    ("from-import-in-block",
+     "{% extends 'base.html' %}{% block body %}{% from 'forms' import input %}{{ input('c') }}{% endblock %}", {},
+     {"templates": LIBS}),
+    ("extends-variable", "{% extends layout %}{% block title %}V{% endblock %}", {"layout": "base.html"},
+     {"templates": LIBS}),
+    ("extends-variable-missing", "{% extends layout %}", {"layout": "nope"}, {"templates": LIBS}),
+    ("extends-set-name", "{% set l = 'base.html' %}{% extends l %}{% block title %}S{% endblock %}", {},
+     {"templates": LIBS}),
+])
+
+
 group("syntax-errors")([
     ("block-defined-twice", "{% block a %}{% endblock %}\n{% block a %}{% endblock %}", {}, {}),
     ("block-unclosed", "x\n{% block a %}y", {}, {}),
@@ -558,6 +647,9 @@ group("syntax-errors")([
     ("generation-continue-hf-chat", "{% for m in messages %}\n{% generation %}{{ m.role }}{% continue %}{% endgeneration %}{% endfor %}", {"messages": MSGS}, {"syntax": "hf-chat"}),
     ("call-block-break-hf-chat", "{% macro w() %}{{ caller() }}{% endmacro %}{% for x in [1] %}{% call w() %}{% break %}{% endcall %}{% endfor %}", {}, {"syntax": "hf-chat"}),
     ("break-outside-loop-hf-chat", "a\n{% break %}", {}, {"syntax": "hf-chat"}),
+    ("from-import-underscore", "x\n{% from 'forms' import _secret %}", {}, {}),
+    ("import-without-as", "{% import 'forms' %}", {}, {}),
+    ("from-import-nothing", "\n{% from 'forms' import %}", {}, {}),
 ])
 
 

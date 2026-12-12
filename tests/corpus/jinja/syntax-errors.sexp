@@ -111,3 +111,23 @@ b
 {% break %}"
  :context (:dict)
  :compile-error "'break' outside loop")
+
+(:case "from-import-underscore"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "x
+{% from 'forms' import _secret %}"
+ :context (:dict)
+ :syntax-error 2)
+
+(:case "import-without-as"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% import 'forms' %}"
+ :context (:dict)
+ :syntax-error 1)
+
+(:case "from-import-nothing"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "
+{% from 'forms' import %}"
+ :context (:dict)
+ :syntax-error 2)

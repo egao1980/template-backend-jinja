@@ -1,11 +1,11 @@
 (defsystem "template-backend-jinja"
-  :version "0.3.0"
+  :version "0.4.0"
   :description "Jinja front end for template-protocol: Jinja 3.1 source to the template IR, Hugging Face chat-template preset (T1)"
   :author "Nikolai Matiushev"
   :license "MIT"
   ;; template-protocol: the IR, registries, conditions and emitters.
   ;; json-protocol: the context data model; tojson through ENCODE :style :python.
-  :depends-on ((:version "template-protocol" "0.4.0")
+  :depends-on ((:version "template-protocol" "0.5.0")
                (:version "json-protocol" "0.3.0"))
   :pathname "src"
   :serial t
@@ -32,6 +32,7 @@
                (:file "error-test")
                (:file "value-test")
                (:file "corpus-test")
+               (:file "import-test")
                (:file "chat-test")
                (:file "limits-test"))
   :perform (test-op (o c)
