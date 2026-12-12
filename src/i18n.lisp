@@ -1,16 +1,16 @@
 (in-package #:template-backend-jinja)
 
 ;;; jinja2.ext.i18n, newstyle gettext (template-backend-jinja#21; brief:
-;;; template.md "i18n for Jinja"). MAKE-JINJA-ENVIRONMENT :I18N T registers
-;;; the globals below; the parser (I18N syntax) lowers trans tags and calls of
-;;; these names to
+;;; template.md "i18n for Jinja"). MAKE-JINJA-ENVIRONMENT :I18N T (or a
+;;; :CATALOG, #26) registers the globals below with template-protocol 0.10.0
+;;; :REST-KEYWORDS T, so Jinja's **kwargs reach them as one string-keyed table.
+;;; The parser (I18N syntax) lowers trans tags to
 ;;;
-;;;   (:global NAME (:dict (KEY EXPR) ...) POSITIONAL ...)
+;;;   (:value (:call-name NAME (POSITIONAL ... (:kw KEY EXPR) ...)) AT)
 ;;;
-;;; the variables first, always (an empty (:dict) when there are none): Jinja's
-;;; **kwargs, whose names are user data (template-protocol's (:kw ...) takes
-;;; only known keywords). A call that reaches a global without that dict (a
-;;; non-i18n syntax over an i18n environment) has no variables.
+;;; and a call of _ / gettext / ... is any call: (:call-name NAME ARGS). So a
+;;; template variable of that name (render data, set, import, an includer's
+;;; variables) wins over the global, as in Jinja (#26).
 ;;;
 ;;;   _ / gettext (s)            pgettext (c, s)         context defaults to c
 ;;;   ngettext (s, p, n)         npgettext (c, s, p, n)  num defaults to n
@@ -49,10 +49,12 @@
                      function what (%py-type-name value))))
 
 (defun %i18n-call (catalog function args context-p plural-p)
-  "The newstyle FUNCTION over ARGS: ([VARIABLES] [CONTEXT] SINGULAR [PLURAL N])."
+  "The newstyle FUNCTION over ARGS: ([CONTEXT] SINGULAR [PLURAL N] :REST-KEYWORDS
+VARIABLES), VARIABLES the call's keyword arguments (template-protocol 0.10.0
+:rest-keywords)."
   (multiple-value-bind (variables positionals)
-      (if (and args (%mapping-p (first args)))
-          (values (first args) (rest args))
+      (if (eq (first (last args 2)) :rest-keywords)
+          (values (first (last args)) (butlast args 2))
           (values nil args))
     (let ((fixed (+ 1 (if context-p 1 0) (if plural-p 2 0))))
       (unless (= (length positionals) fixed)
@@ -89,7 +91,7 @@ the call), as MAKE-TEMPLATE-ENVIRONMENT takes them; all :safe."
   (flet ((entry (name function context-p plural-p)
            (list name
                  (lambda (&rest args) (%i18n-call catalog function args context-p plural-p))
-                 :safe t)))
+                 :safe t :rest-keywords t)))
     (list (entry "_" "gettext" nil nil)
           (entry "gettext" "gettext" nil nil)
           (entry "ngettext" "ngettext" nil t)

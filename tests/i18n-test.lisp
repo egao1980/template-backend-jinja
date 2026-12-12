@@ -211,3 +211,62 @@ Looked up at run time, so this file compiles before the reader exists."
                               :catalog (stack-i18n:make-memory-catalog))
                  "Hi <b><i></b>")
           "text emitter: a plain string, nothing escaped"))))
+
+;;; ---- #26: a template variable named _ / gettext wins over the global ----
+;;; Expected values from Jinja 3.1.6 (jinja2.ext.i18n, newstyle null
+;;; translations): a variable of that name, bound anywhere a name lookup
+;;; sees it (render data, set, import, an includer's variables), is what the
+;;; call calls; trans calls gettext / ngettext the same way.
+
+(defparameter +i18n-shadow-templates+
+  '(("lib" . "{% macro up(s) %}{{ s|upper }}{% endmacro %}")
+    ("inner" . "{{ _('a') }}|{% trans %}b{% endtrans %}")))
+
+(defparameter +i18n-shadow-cases+
+  ;; (source data expected) ; expected :error: a template error (Python TypeError)
+  '(("{{ _('a') }}" nil "a")
+    ("{% from 'lib' import up as _ %}{{ _('a') }}" nil "A")
+    ("{% from 'lib' import up as gettext %}{% trans %}b{% endtrans %}" nil "B")
+    ("{% import 'lib' as l %}{% set _ = l.up %}{% include 'inner' %}" nil "A|b")
+    ("{% macro _(s) %}M{{ s }}{% endmacro %}{{ _('a') }}" nil "Ma")
+    ("{% for _ in ['q'] %}{{ _ }}{% endfor %}{{ _('a') }}" nil "qa")
+    ("{% set _ = 'x' %}{{ _ }}" nil "x")
+    ("{{ _('a') }}" ("_" "x") :error)
+    ("{{ gettext('a') }}" ("gettext" 1) :error)
+    ("{% trans %}b{% endtrans %}" ("gettext" "x") :error)
+    ("{% include 'inner' %}" ("_" 1) :error)
+    ("{{ _('Hi %(n)s', n=1) }}" nil "Hi 1")))
+
+(deftest i18n-shadowing
+  (dolist (mode +modes+)
+    (let ((tp:*template-compile-mode* mode)
+          (env (i18n-env :catalog (stack-i18n:make-memory-catalog)
+                         :loader (tp:make-string-loader +i18n-shadow-templates+))))
+      (loop for (source data expected) in +i18n-shadow-cases+
+            for got = (handler-case
+                          (tp:render-template (tp:compile-template source :env env)
+                                              (apply #'ctx data))
+                        (tp:template-error () :error)
+                        (error (c) (format nil "#<~A ~A>" (type-of c) c)))
+            do (ok (equal got expected)
+                   (format nil "~(~A~): ~A ~S → ~S (got ~S)" mode source data expected got))))))
+
+;;; ---- #26: :catalog without :i18n ----
+
+(deftest i18n-catalog-implies-i18n
+  (dolist (mode +modes+)
+    (let ((tp:*template-compile-mode* mode))
+      (ok (equal (handler-case
+                     (tp:render-template
+                      (tp:compile-template "{{ _('Hello') }} {% trans %}Hello{% endtrans %}"
+                                           :env (j:make-jinja-environment :cache nil :catalog (de)))
+                      nil)
+                   (error (c) (format nil "#<~A ~A>" (type-of c) c)))
+                 "Hallo Hallo")
+          (format nil "~(~A~): :catalog alone turns i18n on" mode))))
+  (ok (signals (j:make-jinja-environment :i18n nil :catalog (de)) 'error)
+      ":i18n nil with a :catalog: an error, not a catalog silently ignored")
+  (ok (signals (tp:compile-template "{% trans %}Hello{% endtrans %}"
+                                    :env (j:make-jinja-environment :i18n nil :cache nil))
+               'tp:template-syntax-error)
+      ":i18n nil alone: off"))

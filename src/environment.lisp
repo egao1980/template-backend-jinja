@@ -120,15 +120,18 @@ then ARGS's own :filters / :globals; ARGS's :syntax beats SYNTAX."
            (append args (list :syntax syntax :profile :untrusted
                               :undefined :shallow :emitter :text)))))
 
-(defun make-jinja-environment (&rest args &key i18n catalog &allow-other-keys)
+(defun make-jinja-environment (&rest args &key (i18n nil i18n-p) catalog &allow-other-keys)
   "A template environment for Jinja (file header). I18N T: jinja2.ext.i18n
 (i18n.lisp), the default syntax a JINJA-SYNTAX with :I18N T, CATALOG an
-i18n-protocol MESSAGE-CATALOG (NIL: *MESSAGE-CATALOG* at render time)."
+i18n-protocol MESSAGE-CATALOG (NIL: *MESSAGE-CATALOG* at render time). A
+CATALOG with no :I18N turns i18n on; with :I18N NIL it is an error (#26)."
   (check-type catalog (or null i18n-protocol:message-catalog))
+  (when (and catalog i18n-p (not i18n))
+    (error "make-jinja-environment: :catalog given with :i18n nil; drop one of them"))
   (let ((args (loop for (key value) on args by #'cddr
                     unless (member key '(:i18n :catalog))
                       append (list key value))))
-    (if i18n
+    (if (or i18n catalog)
         (%runtime-environment :jinja (make-instance 'jinja-syntax :i18n t) args
                               (%i18n-globals catalog))
         (%runtime-environment :jinja :jinja args))))
