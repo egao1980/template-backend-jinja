@@ -143,13 +143,11 @@
 ;;;   with in it included) is a syntax error, as in Jinja.
 ;;;   {% with %}BODY{% endwith %}      (:let () . BODY')
 ;;;   {% with x = E %}BODY{% endwith %} (:let (("x" E')) . BODY')
-;;;   {% with x = E, y = F %}BODY{% endwith %}, or one target named loop:
+;;;   {% with x = E, y = F %}BODY{% endwith %}:
 ;;;                  (:let ((" w1" E') (" w2" F')) (:let (("x" (:var " w1"))
 ;;;                  ("y" (:var " w2"))) . BODY')): every value is read outside
 ;;;                  the with, as in Jinja; N in " wN" counts the template's
-;;;                  with bindings. A with of loop reaches an include inside
-;;;                  a for in its body through that hidden name (include,
-;;;                  INHERITANCE). Tuple targets: a syntax error.
+;;;                  with bindings. Tuple targets: a syntax error.
 ;;;                                   (:set "x" (:filter "g" (:filter "f" (:capture . BODY') A')))
 ;;;   Tuple targets ({% set a, b = … %}): out of scope.
 ;;;
@@ -212,11 +210,10 @@
 ;;;                  or caller parameter, a set, import or from target made
 ;;;                  after the macro: the local wins, as in Jinja). Inside a
 ;;;                  for (no macro or block between) it gets :hide ("loop")
-;;;                  :hide-scope :inner (template-protocol 0.8.0): Jinja
-;;;                  never passes a for's loop, but does pass a top-level
-;;;                  set of loop. A {% with loop = E %} around that for
-;;;                  instead adds ("loop" (:var " wN")) to the :let (its
-;;;                  hidden name, ASSIGNMENT) and no :hide. Without
+;;;                  :hide-scope :loop (template-protocol 0.9.0): Jinja
+;;;                  never passes a for's own loop, but does pass any other
+;;;                  binding of loop (a top-level set, a with around the
+;;;                  for, a macro parameter). Without
 ;;;                  context: (:include E' [:ignore-missing t] :with-context nil).
 ;;;                  E a name, a variable or a list (the first one found).
 ;;;   {% extends E %}  E any expression (0.4.0: a variable, a list: the first
@@ -234,10 +231,8 @@
 ;;;   {% import E as m [with context | without context] %}
 ;;;                  (:set "m" (:import E' [:with-context t])); with context
 ;;;                  inside a for (no macro or block between) also
-;;;                  :hide ("loop") :hide-scope :inner (template-protocol
-;;;                  0.8.0), as Jinja; from alike. Gap: a with of loop around
-;;;                  that for gets the same :hide, where Jinja passes the
-;;;                  with's value (template-protocol#39).
+;;;                  :hide ("loop") :hide-scope :loop (template-protocol
+;;;                  0.9.0), as Jinja; from alike.
 ;;;   {% from E import a as b, c [with context | without context] %}
 ;;;                  (:set " mN" (:import E' …)) (:set "b" (:get (:var " mN")
 ;;;                  "a")) (:set "c" (:get (:var " mN") "c")); " mN" a hidden
@@ -662,7 +657,7 @@ names (in parentheses or not) → a string or a list of strings."
                (push (cons target (%parse-expression)) bindings)))
     (setf bindings (nreverse bindings))
     (let* ((names (mapcar #'car bindings))
-           (hidden (when (or (rest bindings) (member "loop" names :test #'string=))
+           (hidden (when (rest bindings)
                      (loop repeat (length bindings)
                            collect (format nil " w~D" (incf *with-count*)))))
            (frame (list :with (mapcar #'cons names
@@ -867,23 +862,14 @@ once, Jinja's _trans). Up to the closing tag's %}."
     `(:%extends ,parent ,(%at begin))))
 
 (defun %loop-hiding ()
-  "For an include or import with context: (values OPTIONS ALIAS). Inside a
-for (no macro or block between) OPTIONS is (:hide (\"loop\") :hide-scope
-:inner): Jinja never passes a for's loop, but does pass a top-level set of
-loop (template-protocol 0.8.0). ALIAS, the hidden name of a with of loop
-around that for (no macro or block between), stands for the loop Jinja
-passes then; a with of loop nearer than any for needs neither."
-  (let ((in-for nil) (alias nil))
-    (dolist (f *frames*)
-      (cond ((or (eq f :macro) (and (consp f) (eq (car f) :block))) (return))
-            ((and (consp f) (member (car f) '(:for :for-else))) (setf in-for t))
-            ((and (consp f) (eq (car f) :with))
-             (let ((hidden (cdr (assoc "loop" (second f) :test #'string=))))
-               (when hidden
-                 (setf alias hidden)
-                 (return))))))
-    (values (when in-for '(:hide ("loop") :hide-scope :inner))
-            (when in-for alias))))
+  "For an include or import with context: its options. Inside a for (no
+macro or block between) (:hide (\"loop\") :hide-scope :loop): Jinja never
+passes a for's own loop, but does pass any other binding of loop (a
+top-level set, a with, a macro parameter; template-protocol 0.9.0)."
+  (dolist (f *frames*)
+    (cond ((or (eq f :macro) (and (consp f) (eq (car f) :block))) (return nil))
+          ((and (consp f) (member (car f) '(:for :for-else)))
+           (return '(:hide ("loop") :hide-scope :loop))))))
 
 (defun %check-loop-store (tok name)
   "Jinja: a store to loop anywhere inside a for is a syntax error at TOK."
@@ -904,23 +890,20 @@ passes then; a with of loop nearer than any for needs neither."
       (let ((tok (%advance)))
         (%advance)
         (setf with-context (string= (tok-value tok) "with"))))
-    (multiple-value-bind (hide alias) (%loop-hiding)
-      (let ((include `(:include ,name ,@(when ignore-missing '(:ignore-missing t))
-                                ,@(if with-context
-                                      `(:inherit-blocks nil ,@(unless alias hide))
-                                      '(:with-context nil))
-                                ,(%at begin)))
-            ;; With context the included template sees the macros defined so
-            ;; far, unless a visible local of the same name shadows one, and the
-            ;; loop of a with around the for.
-            (bindings (when with-context
-                        (append (loop for (m) in (reverse *macros*)
-                                      unless (member m *visible-names* :test #'string=)
-                                        collect `(,m (:macro ,m)))
-                                (when alias `(("loop" (:var ,alias))))))))
-        (if bindings
-            `(:let ,bindings ,include)
-            include)))))
+    (let ((include `(:include ,name ,@(when ignore-missing '(:ignore-missing t))
+                              ,@(if with-context
+                                    `(:inherit-blocks nil ,@(%loop-hiding))
+                                    '(:with-context nil))
+                              ,(%at begin)))
+          ;; With context the included template sees the macros defined so
+          ;; far, unless a visible local of the same name shadows one.
+          (bindings (when with-context
+                      (loop for (m) in (reverse *macros*)
+                            unless (member m *visible-names* :test #'string=)
+                              collect `(,m (:macro ,m))))))
+      (if bindings
+          `(:let ,bindings ,include)
+          include))))
 
 (defun %parse-import-context ()
   "[with context | without context] → :with-context options (and the :hide
@@ -929,7 +912,7 @@ of a for's loop, LOOP-HIDING)."
     (let ((tok (%advance)))
       (%advance)
       (when (string= (tok-value tok) "with")
-        `(:with-context t ,@(values (%loop-hiding)))))))
+        `(:with-context t ,@(%loop-hiding))))))
 
 (defun %parse-import (begin)
   (%advance)

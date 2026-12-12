@@ -1,12 +1,12 @@
 (defsystem "template-backend-jinja"
-  :version "0.8.0"
+  :version "0.8.1"
   :description "Jinja front end for template-protocol: Jinja 3.1 source to the template IR, jinja2.ext.i18n on i18n-protocol catalogs, Hugging Face chat-template preset (T1)"
   :author "Nikolai Matiushev"
   :license "MIT"
   ;; template-protocol: the IR, registries, conditions and emitters.
   ;; json-protocol: the context data model; tojson through ENCODE :style :python.
   ;; i18n-protocol: message catalogs for jinja2.ext.i18n (MAKE-JINJA-ENVIRONMENT :I18N T).
-  :depends-on ((:version "template-protocol" "0.8.0")
+  :depends-on ((:version "template-protocol" "0.9.0")
                (:version "json-protocol" "0.3.0")
                (:version "i18n-protocol" "0.2.0"))
   :pathname "src"
