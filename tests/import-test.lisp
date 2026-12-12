@@ -43,7 +43,7 @@
      ("{% for g in gs %}{{ g(1) }}{% endfor %}"
       ((:for ("g" ,(v "gs")) ((:call ,(v "g") (1))))))
      ("{{ ms[0]() }}" ((:call (:get ,(v "ms") 0) ())))
-     ("{{ g(1) }}" ((:value ,(s '(:global "g" 1)))))
+     ("{{ g(1) }}" ((:value ,(s '(:call-name "g" (1))))))
      ("{% extends layout %}" ((:include ,(v "layout"))))
      ("{% extends ['a', 'b'] %}{% block t %}T{% endblock %}"
       ((:include (:list "a" "b") :blocks (("t" (:text "T"))))))

@@ -1,6 +1,6 @@
 # template-backend-jinja
 
-A Jinja front end for [template-protocol](https://github.com/egao1980/template-protocol) 0.5.0. It parses Jinja 3.1 source into the template IR, so any template-protocol emitter can render it. Jinja's scoping, `namespace()`, block `set`, macro calls in expressions, call blocks with parameters and recursive loops map straight onto the 0.2.0 IR. The first target is Hugging Face chat templates, rendered byte for byte as transformers' `apply_chat_template` does.
+A Jinja front end for [template-protocol](https://github.com/egao1980/template-protocol) 0.7.0. It parses Jinja 3.1 source into the template IR, so any template-protocol emitter can render it. Jinja's scoping, `namespace()`, block `set`, macro calls in expressions, call blocks with parameters and recursive loops map straight onto the 0.2.0 IR. The first target is Hugging Face chat templates, rendered byte for byte as transformers' `apply_chat_template` does.
 
 Loading the system registers two syntaxes:
 
@@ -36,7 +36,9 @@ It also registers the filters, tests, and string and dict methods that chat temp
 ;; => "<title>Site - Home</title>"
 ```
 
-`extends` takes any expression: a variable, or a list (the first name the loader has). A missing template signals `template-not-found` (USE-VALUE a source, CONTINUE renders nothing). Since 0.5.0 (template-protocol 0.6.0) blocks follow Jinja 3.1: a plain `block` sees only top-level names, `block scoped` sees the loop around it, `self.name()` renders the active definition (also of a block only an ancestor defines), an included template's blocks are its own, `include … without context` sees only globals, and `include` with context sees the includer's macros. `super()` with no parent block signals `template-undefined-error` naming the block, as Jinja. One corpus gap left: an included template calling a macro of the includer (`{{ m() }}` in the included source) lowers to a global (template-protocol#31).
+`extends` takes any expression: a variable, or a list (the first name the loader has). A missing template signals `template-not-found` (USE-VALUE a source, CONTINUE renders nothing). Since 0.5.0 (template-protocol 0.6.0) blocks follow Jinja 3.1: a plain `block` sees only top-level names, `block scoped` sees the loop around it, `self.name()` renders the active definition (also of a block only an ancestor defines), an included template's blocks are its own, `include … without context` sees only globals, and `include` with context sees the includer's macros. `super()` with no parent block signals `template-undefined-error` naming the block, as Jinja (since 0.6.0 template-protocol 0.7.0 signals it itself).
+
+Since 0.6.0 (template-protocol 0.7.0) names resolve as in Jinja. A call of a name that is neither local nor a known global (`{{ m() }}`) looks up the variable first, then the environment's global, so an included template reaches the includer's macros; an unknown name is `template-undefined-error` naming it. A local of the same name (a loop target, a parameter, a later `set`) shadows a macro passed to an include. An `include` or `import … with context` inside a `for` never sees that loop's `loop`. The corpus has no gaps left.
 
 ## Imports and macro values
 
@@ -79,7 +81,7 @@ Override per environment (`(make-hf-chat-environment :limits '(:output-size 4000
 
 Brief: cl-stack [`docs/capabilities/template.md`](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/template.md), milestone T1.
 
-Status: 0.5.0, published on GHCR. 0.5.0 moves to template-protocol 0.6.0: Jinja's block scoping, `self.name()`, `include … without context` and include block isolation (#13, #15). 0.4.0 added imports, macro values and a computed `extends` (#11); 0.3.0 added template inheritance and include (#9).
+Status: 0.6.0, published on GHCR. 0.6.0 moves to template-protocol 0.7.0: Jinja name lookup for calls, `loop` hidden from includes and imports inside a `for`, macros shadowed by locals in an include, `super()` without a parent from the core (#17). 0.5.0 moved to template-protocol 0.6.0: Jinja's block scoping, `self.name()`, `include … without context` and include block isolation (#13, #15). 0.4.0 added imports, macro values and a computed `extends` (#11); 0.3.0 added template inheritance and include (#9).
 
 Tests: `cl-repo test --system template-backend-jinja` (or `./check-feature.sh`). The expected outputs under `tests/corpus/` were made once with Jinja 3.1.6 and transformers 5.25.1 by `tools/gen_corpus.py`; the tests never run Python. Gated chat templates (Llama, Gemma) are not in the repo: render them locally with `tools/gen_corpus.py gated DIR` and set `TEMPLATE_JINJA_GATED_DIR=DIR` to test them.
 

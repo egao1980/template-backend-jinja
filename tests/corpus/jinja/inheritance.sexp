@@ -418,7 +418,6 @@ Ib")
  :template "{% macro m() %}M{% endmacro %}{% include 'i' %}"
  :context (:dict)
  :templates (:dict ("i" "{{ m() }}"))
- :gap "template-protocol#31"
  :expected "M")
 
 (:case "include-without-context"
@@ -499,3 +498,200 @@ Ib")
  :template "{% extends 'missing' %}"
  :context (:dict)
  :not-found #("missing"))
+
+(:case "include-sees-macros-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro m() %}M{% endmacro %}{% for i in [1, 2] %}{% include 'i' %}{% endfor %}"
+ :context (:dict)
+ :templates (:dict ("i" "{{ m() }}{{ i }}"))
+ :expected "M1M2")
+
+(:case "include-nested-sees-macros"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro m() %}M{% endmacro %}{% include 'i' %}"
+ :context (:dict)
+ :templates (:dict ("i" "<{% include 'j' %}>") ("j" "{{ m() }}"))
+ :expected "<M>")
+
+(:case "include-macro-shadowed-by-loop-target"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro m() %}M{% endmacro %}{% for m in ['L'] %}{% include 'i' %}{% endfor %}"
+ :context (:dict)
+ :templates (:dict ("i" "{{ m }}"))
+ :expected "L")
+
+(:case "include-macro-shadowed-by-set"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro m() %}M{% endmacro %}{% set m = 'S' %}{% include 'i' %}"
+ :context (:dict)
+ :templates (:dict ("i" "{{ m }}"))
+ :expected "S")
+
+(:case "include-macro-after-set"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set m = 'S' %}{% macro m() %}M{% endmacro %}{% include 'i' %}"
+ :context (:dict)
+ :templates (:dict ("i" "{{ m() }}"))
+ :expected "M")
+
+(:case "include-macro-set-after-tag"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro m() %}M{% endmacro %}{% include 'i' %}{% set m = 'S' %}{{ m }}"
+ :context (:dict)
+ :templates (:dict ("i" "{{ m() }}|"))
+ :expected "M|S")
+
+(:case "include-macro-shadowed-by-param"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro m() %}M{% endmacro %}{% macro w(m) %}{% include 'i' %}{% endmacro %}{{ w('P') }}"
+ :context (:dict)
+ :templates (:dict ("i" "{{ m }}"))
+ :expected "P")
+
+(:case "include-macro-shadowed-by-data"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro m() %}M{% endmacro %}{% include 'i' %}"
+ :context (:dict ("m" "D"))
+ :templates (:dict ("i" "{{ m() }}"))
+ :expected "M")
+
+(:case "include-call-block-on-includer-macro"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro w() %}<{{ caller() }}>{% endmacro %}{% include 'i' %}"
+ :context (:dict)
+ :templates (:dict ("i" "{% call w() %}x{% endcall %}"))
+ :expected "<x>")
+
+(:case "call-block-unknown-name"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% call nope() %}x{% endcall %}"
+ :context (:dict)
+ :undefined-error "nope")
+
+(:case "include-calls-unknown"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% include 'i' %}"
+ :context (:dict)
+ :templates (:dict ("i" "{{ nope() }}"))
+ :undefined-error "nope")
+
+(:case "include-calls-local-macro"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro m() %}M{% endmacro %}{% include 'i' %}"
+ :context (:dict)
+ :templates (:dict ("i" "{% macro m() %}I{% endmacro %}{{ m() }}"))
+ :expected "I")
+
+(:case "include-in-loop-no-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for i in [1] %}{% include 'i' %}{% endfor %}"
+ :context (:dict)
+ :templates (:dict ("i" "[{{ loop is defined }}|{{ i }}]"))
+ :expected "[False|1]")
+
+(:case "include-in-loop-loop-from-data"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for i in [1] %}{% include 'i' %}{% endfor %}"
+ :context (:dict ("loop" "D"))
+ :templates (:dict ("i" "[{{ loop }}]"))
+ :expected "[D]")
+
+(:case "include-in-loop-if"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for i in [1] %}{% if true %}{% include 'i' %}{% endif %}{% endfor %}"
+ :context (:dict)
+ :templates (:dict ("i" "[{{ loop is defined }}]"))
+ :expected "[False]")
+
+(:case "include-in-nested-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for i in [1] %}{% for j in [2] %}{% include 'i' %}{% endfor %}{% endfor %}"
+ :context (:dict)
+ :templates (:dict ("i" "[{{ loop is defined }}|{{ i }}{{ j }}]"))
+ :expected "[False|12]")
+
+(:case "include-in-loop-else"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for i in [] %}{% else %}{% include 'i' %}{% endfor %}"
+ :context (:dict)
+ :templates (:dict ("i" "[{{ loop is defined }}]"))
+ :expected "[False]")
+
+(:case "include-in-scoped-block-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for i in [1] %}{% block b scoped %}{% include 'i' %}{% endblock %}{% endfor %}"
+ :context (:dict)
+ :templates (:dict ("i" "[{{ loop is defined }}|{{ i }}]"))
+ :expected "[True|1]")
+
+(:case "include-in-call-block-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro w() %}{{ caller() }}{% endmacro %}{% for i in [1] %}{% call w() %}{% include 'i' %}{% endcall %}{% endfor %}"
+ :context (:dict)
+ :templates (:dict ("i" "[{{ loop is defined }}|{{ i }}]"))
+ :expected "[False|1]")
+
+(:case "include-in-loop-in-macro"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro w() %}{% for i in [1] %}{% include 'i' %}{% endfor %}{% endmacro %}{{ w() }}"
+ :context (:dict)
+ :templates (:dict ("i" "[{{ loop is defined }}|{{ i }}]"))
+ :expected "[False|1]")
+
+(:case "include-outside-loop-sees-set-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set loop = 'S' %}{% include 'i' %}"
+ :context (:dict)
+ :templates (:dict ("i" "[{{ loop }}]"))
+ :expected "[S]")
+
+(:case "include-in-loop-without-context"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for i in [1] %}{% include 'i' without context %}{% endfor %}"
+ :context (:dict ("loop" "D"))
+ :templates (:dict ("i" "[{{ loop }}]"))
+ :expected "[]")
+
+(:case "call-unknown-name"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "a{{ nope() }}b"
+ :context (:dict)
+ :undefined-error "nope")
+
+(:case "call-unknown-name-in-condition"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ nope() if false else 'x' }}"
+ :context (:dict)
+ :expected "x")
+
+(:case "super-outside-block"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ super() }}"
+ :context (:dict)
+ :undefined-error "super")
+
+(:case "caller-outside-macro"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ caller() }}"
+ :context (:dict)
+ :undefined-error "caller")
+
+(:case "super-no-parent-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for i in [1] %}{% block b scoped %}{{ super() }}{% endblock %}{% endfor %}"
+ :context (:dict)
+ :undefined-error "b")
+
+(:case "super-no-parent-from-child"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% extends 'p' %}{% block b %}<{{ super() }}>{% endblock %}"
+ :context (:dict)
+ :templates (:dict ("p" "{% block b %}[{{ super() }}]{% endblock %}"))
+ :undefined-error "b")
+
+(:case "super-no-parent-child-only-block"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% extends 'p' %}{% block c %}{{ super() }}{% endblock %}{% block b %}{{ self.c() }}{% endblock %}"
+ :context (:dict)
+ :templates (:dict ("p" "{% block b %}P{% endblock %}"))
+ :undefined-error "c")

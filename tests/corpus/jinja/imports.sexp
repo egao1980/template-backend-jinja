@@ -501,3 +501,31 @@ forms loaded]")
 "))
  :expected "<title>S</title>
 <main>empty</main>")
+
+(:case "import-with-context-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for i in [1] %}{% import 'lp' as l with context %}{{ l.m() }}|{{ l.seen }}{% endfor %}"
+ :context (:dict)
+ :templates (:dict ("lp" "{% macro m() %}[{{ loop is defined }}|{{ i }}]{% endmacro %}{% set seen = loop is defined %}"))
+ :expected "[False|1]|False")
+
+(:case "from-import-with-context-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for i in [1] %}{% from 'lp' import m, seen with context %}{{ m() }}|{{ seen }}{% endfor %}"
+ :context (:dict)
+ :templates (:dict ("lp" "{% macro m() %}[{{ loop is defined }}|{{ i }}]{% endmacro %}{% set seen = loop is defined %}"))
+ :expected "[False|1]|False")
+
+(:case "import-with-context-in-loop-loop-from-data"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for i in [1] %}{% import 'lp' as l with context %}{{ l.m() }}{% endfor %}"
+ :context (:dict ("loop" "D"))
+ :templates (:dict ("lp" "{% macro m() %}[{{ loop }}]{% endmacro %}"))
+ :expected "[D]")
+
+(:case "import-with-context-outside-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% import 'lp' as l with context %}{{ l.m() }}"
+ :context (:dict ("i" 7))
+ :templates (:dict ("lp" "{% macro m() %}[{{ loop is defined }}|{{ i }}]{% endmacro %}{% set seen = loop is defined %}"))
+ :expected "[False|7]")

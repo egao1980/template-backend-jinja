@@ -437,11 +437,7 @@ group("globals")([
 BASE = "<title>{% block title %}Site{% endblock %}</title>\n<main>{% block body %}empty{% endblock %}</main>\n"
 LAYOUT = {"base.html": BASE}
 
-INHERITANCE_GAPS = {
-    # The included template's m() lowers to a global: the IR has no
-    # variable-else-global lookup yet.
-    "include-sees-macros": "template-protocol#31",
-}
+INHERITANCE_GAPS = {}
 
 GAPS["inheritance"] = INHERITANCE_GAPS
 
@@ -556,6 +552,61 @@ group("inheritance")([
     ("self-block-unscoped-sees-top-level",
      "{% set v = 1 %}{% block t %}[{{ v }}]{% endblock %}{% for v in [2] %}{{ self.t() }}{% endfor %}", {}, {}),
     ("extends-missing", "{% extends 'missing' %}", {}, {}),
+    # Name lookup (template-backend-jinja#17; template-protocol 0.7.0 :hide,
+    # :call-name, super() without a parent).
+    ("include-sees-macros-in-loop", "{% macro m() %}M{% endmacro %}{% for i in [1, 2] %}{% include 'i' %}{% endfor %}",
+     {}, {"templates": {"i": "{{ m() }}{{ i }}"}}),
+    ("include-nested-sees-macros", "{% macro m() %}M{% endmacro %}{% include 'i' %}", {},
+     {"templates": {"i": "<{% include 'j' %}>", "j": "{{ m() }}"}}),
+    ("include-macro-shadowed-by-loop-target", "{% macro m() %}M{% endmacro %}{% for m in ['L'] %}{% include 'i' %}{% endfor %}",
+     {}, {"templates": {"i": "{{ m }}"}}),
+    ("include-macro-shadowed-by-set", "{% macro m() %}M{% endmacro %}{% set m = 'S' %}{% include 'i' %}", {},
+     {"templates": {"i": "{{ m }}"}}),
+    ("include-macro-after-set", "{% set m = 'S' %}{% macro m() %}M{% endmacro %}{% include 'i' %}", {},
+     {"templates": {"i": "{{ m() }}"}}),
+    ("include-macro-set-after-tag", "{% macro m() %}M{% endmacro %}{% include 'i' %}{% set m = 'S' %}{{ m }}", {},
+     {"templates": {"i": "{{ m() }}|"}}),
+    ("include-macro-shadowed-by-param", "{% macro m() %}M{% endmacro %}{% macro w(m) %}{% include 'i' %}{% endmacro %}{{ w('P') }}",
+     {}, {"templates": {"i": "{{ m }}"}}),
+    ("include-macro-shadowed-by-data", "{% macro m() %}M{% endmacro %}{% include 'i' %}", {"m": "D"},
+     {"templates": {"i": "{{ m() }}"}}),
+    ("include-call-block-on-includer-macro", "{% macro w() %}<{{ caller() }}>{% endmacro %}{% include 'i' %}", {},
+     {"templates": {"i": "{% call w() %}x{% endcall %}"}}),
+    ("call-block-unknown-name", "{% call nope() %}x{% endcall %}", {}, {}),
+    ("include-calls-unknown", "{% include 'i' %}", {}, {"templates": {"i": "{{ nope() }}"}}),
+    ("include-calls-local-macro", "{% macro m() %}M{% endmacro %}{% include 'i' %}", {},
+     {"templates": {"i": "{% macro m() %}I{% endmacro %}{{ m() }}"}}),
+    ("include-in-loop-no-loop", "{% for i in [1] %}{% include 'i' %}{% endfor %}", {},
+     {"templates": {"i": "[{{ loop is defined }}|{{ i }}]"}}),
+    ("include-in-loop-loop-from-data", "{% for i in [1] %}{% include 'i' %}{% endfor %}", {"loop": "D"},
+     {"templates": {"i": "[{{ loop }}]"}}),
+    ("include-in-loop-if", "{% for i in [1] %}{% if true %}{% include 'i' %}{% endif %}{% endfor %}", {},
+     {"templates": {"i": "[{{ loop is defined }}]"}}),
+    ("include-in-nested-loop", "{% for i in [1] %}{% for j in [2] %}{% include 'i' %}{% endfor %}{% endfor %}", {},
+     {"templates": {"i": "[{{ loop is defined }}|{{ i }}{{ j }}]"}}),
+    ("include-in-loop-else", "{% for i in [] %}{% else %}{% include 'i' %}{% endfor %}", {},
+     {"templates": {"i": "[{{ loop is defined }}]"}}),
+    ("include-in-scoped-block-in-loop",
+     "{% for i in [1] %}{% block b scoped %}{% include 'i' %}{% endblock %}{% endfor %}", {},
+     {"templates": {"i": "[{{ loop is defined }}|{{ i }}]"}}),
+    ("include-in-call-block-in-loop",
+     "{% macro w() %}{{ caller() }}{% endmacro %}{% for i in [1] %}{% call w() %}{% include 'i' %}{% endcall %}{% endfor %}",
+     {}, {"templates": {"i": "[{{ loop is defined }}|{{ i }}]"}}),
+    ("include-in-loop-in-macro", "{% macro w() %}{% for i in [1] %}{% include 'i' %}{% endfor %}{% endmacro %}{{ w() }}",
+     {}, {"templates": {"i": "[{{ loop is defined }}|{{ i }}]"}}),
+    ("include-outside-loop-sees-set-loop", "{% set loop = 'S' %}{% include 'i' %}", {},
+     {"templates": {"i": "[{{ loop }}]"}}),
+    ("include-in-loop-without-context", "{% for i in [1] %}{% include 'i' without context %}{% endfor %}", {"loop": "D"},
+     {"templates": {"i": "[{{ loop }}]"}}),
+    ("call-unknown-name", "a{{ nope() }}b", {}, {}),
+    ("call-unknown-name-in-condition", "{{ nope() if false else 'x' }}", {}, {}),
+    ("super-outside-block", "{{ super() }}", {}, {}),
+    ("caller-outside-macro", "{{ caller() }}", {}, {}),
+    ("super-no-parent-in-loop", "{% for i in [1] %}{% block b scoped %}{{ super() }}{% endblock %}{% endfor %}", {}, {}),
+    ("super-no-parent-from-child", "{% extends 'p' %}{% block b %}<{{ super() }}>{% endblock %}", {},
+     {"templates": {"p": "{% block b %}[{{ super() }}]{% endblock %}"}}),
+    ("super-no-parent-child-only-block", "{% extends 'p' %}{% block c %}{{ super() }}{% endblock %}{% block b %}{{ self.c() }}{% endblock %}",
+     {}, {"templates": {"p": "{% block b %}P{% endblock %}"}}),
 ])
 
 
@@ -574,6 +625,8 @@ GREET = "{% set greeting = 'hi' %}{% macro g(n) %}{{ greeting }} {{ n }}{% endma
 LIBS = {"forms": FORMS, "ctx": CTX, "greet": GREET,
         "outer": "{% import 'greet' as gr %}{% macro twice(n) %}{{ gr.g(n) }}/{{ gr.g(n) }}{% endmacro %}",
         "base.html": BASE}
+
+LOOP_LIBS = {"lp": "{% macro m() %}[{{ loop is defined }}|{{ i }}]{% endmacro %}{% set seen = loop is defined %}"}
 
 GAPS["imports"] = {}
 
@@ -643,6 +696,18 @@ group("imports")([
     ("extends-variable-missing", "{% extends layout %}", {"layout": "nope"}, {"templates": LIBS}),
     ("extends-set-name", "{% set l = 'base.html' %}{% extends l %}{% block title %}S{% endblock %}", {},
      {"templates": LIBS}),
+    # An import with context inside a for never sees its loop (template-protocol 0.7.0 :hide).
+    ("import-with-context-in-loop",
+     "{% for i in [1] %}{% import 'lp' as l with context %}{{ l.m() }}|{{ l.seen }}{% endfor %}", {},
+     {"templates": LOOP_LIBS}),
+    ("from-import-with-context-in-loop",
+     "{% for i in [1] %}{% from 'lp' import m, seen with context %}{{ m() }}|{{ seen }}{% endfor %}", {},
+     {"templates": LOOP_LIBS}),
+    ("import-with-context-in-loop-loop-from-data",
+     "{% for i in [1] %}{% import 'lp' as l with context %}{{ l.m() }}{% endfor %}", {"loop": "D"},
+     {"templates": {"lp": "{% macro m() %}[{{ loop }}]{% endmacro %}"}}),
+    ("import-with-context-outside-loop", "{% import 'lp' as l with context %}{{ l.m() }}", {"i": 7},
+     {"templates": LOOP_LIBS}),
 ])
 
 
