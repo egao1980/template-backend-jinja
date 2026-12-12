@@ -365,32 +365,42 @@
 
 (deftest inheritance-and-include
   (check-table
-   `(("{% block b %}B{% endblock %}" ((:block "b" (:text "B"))))
+   `(("{% block b %}B{% endblock %}" ((:block "b" :scoped nil (:text "B"))))
      ("{% block b scoped %}B{% endblock b %}" ((:block "b" (:text "B"))))
-     ("{% block b %}{{ super() }}{% endblock %}" ((:block "b" (:call-super))))
+     ;; No extends: the own body is the last definition, super() is undefined.
+     ("{% block b %}{{ super() }}{% endblock %}"
+      ((:block "b" :scoped nil (:call (:get (:dict) "b") ()))))
      ("{% block b %}{{ super() | upper }}{% endblock %}"
-      ((:block "b" (:value ,(s '(:filter "upper" (:capture (:call-super))))))))
+      ((:block "b" :scoped nil
+               (:value ,(s '(:filter "upper" (:call-expr (:get (:dict) "b") ())))))))
+     ("{% extends 'p' %}{% block b %}{{ super() | upper }}{% endblock %}"
+      ((:include "p" :blocks (("b" (:value ,(s '(:filter "upper" (:capture (:call-super))))))))))
      ("{{ super() }}" ((:value ,(s '(:global "super")))))
      ("{% block t %}T{% endblock %}{{ self.t() }}"
-      ((:block "t" (:text "T")) (:block "t" (:text "T"))))
+      ((:block "t" :scoped nil (:text "T")) (:block-ref "t")))
      ("{{ self.t() | lower }}{% block t %}T{% endblock %}"
-      ((:value ,(s '(:filter "lower" (:capture (:block "t" (:text "T"))))))
-       (:block "t" (:text "T"))))
-     ("{{ self.x() }}" ((:block "x")))
-     ("{% include 'i' %}" ((:include "i")))
-     ("{% include n ignore missing with context %}" ((:include ,(v "n") :ignore-missing t)))
-     ("{% include ['a', 'b'] %}" ((:include (:list "a" "b"))))
+      ((:value ,(s '(:filter "lower" (:capture (:block-ref "t")))))
+       (:block "t" :scoped nil (:text "T"))))
+     ("{{ self.x() }}" ((:block-ref "x")))
+     ("{% include 'i' %}" ((:include "i" :inherit-blocks nil)))
+     ("{% include n ignore missing with context %}"
+      ((:include ,(v "n") :ignore-missing t :inherit-blocks nil)))
+     ("{% include 'i' without context %}" ((:include "i" :with-context nil)))
+     ("{% macro m() %}M{% endmacro %}{% include 'i' %}{% macro n() %}N{% endmacro %}"
+      ((:let (("m" (:macro "m"))) (:include "i" :inherit-blocks nil))))
+     ("{% macro m() %}M{% endmacro %}{% include 'i' without context %}"
+      ((:include "i" :with-context nil)))
+     ("{% include ['a', 'b'] %}" ((:include (:list "a" "b") :inherit-blocks nil)))
      ("pre{% extends 'p' %}x{{ y }}{% set z = 1 %}{% block b %}B{% endblock %}"
       ((:text "pre") (:set "z" 1) (:include "p" :blocks (("b" (:text "B"))))))
      ("{% extends 'p' %}" ((:include "p")))
      ("{% extends 'p' %}{% block o %}<{% block i %}I{% endblock %}>{% endblock %}"
-      ((:include "p" :blocks (("o" (:text "<") (:block "i" (:text "I")) (:text ">"))
+      ((:include "p" :blocks (("o" (:text "<") (:block "i" :scoped nil (:text "I")) (:text ">"))
                               ("i" (:text "I")))))))))
 
 (deftest inheritance-syntax-errors
   (dolist (row '(("{% extends 'p' %}{% extends 'p' %}" 1 18)
                  ("{% if c %}{% extends 'p' %}{% endif %}" 1 11)
-                 ("{% include 'i' without context %}" 1 16)
                  ("{% block a %}{% endblock %}{% block a %}{% endblock %}" 1 28)))
     (destructuring-bind (source line column) row
       (let ((c (handler-case (progn (tp:parse-template :jinja source :name "t") nil)

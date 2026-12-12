@@ -342,7 +342,6 @@ forms loaded]")
 ") ("ctx" "{% macro m() %}[{{ x }}]{% endmacro %}{% set seen = x %}") ("greet" "{% set greeting = 'hi' %}{% macro g(n) %}{{ greeting }} {{ n }}{% endmacro %}") ("outer" "{% import 'greet' as gr %}{% macro twice(n) %}{{ gr.g(n) }}/{{ gr.g(n) }}{% endmacro %}") ("base.html" "<title>{% block title %}Site{% endblock %}</title>
 <main>{% block body %}empty{% endblock %}</main>
 "))
- :gap "template-protocol#27"
  :undefined-error "nope")
 
 (:case "from-import-with-context"

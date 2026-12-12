@@ -219,7 +219,6 @@
  :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% block b %}[{{ super() }}]{% endblock %}"
  :context (:dict)
- :gap "template-protocol#23"
  :undefined-error "b")
 
 (:case "block-standalone"
@@ -250,7 +249,6 @@
  :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
  :template "{% for i in [1, 2] %}{% block b %}[{{ i }}]{% endblock %}{% endfor %}"
  :context (:dict)
- :gap "template-protocol#22"
  :expected "[][]")
 
 (:case "block-required-overridden"
@@ -286,7 +284,6 @@
  :templates (:dict ("base.html" "<title>{% block title %}Site{% endblock %}</title>
 <main>{% block body %}empty{% endblock %}</main>
 "))
- :gap "template-protocol#23"
  :expected "<title>Site</title>
 <main>Site</main>")
 
@@ -402,7 +399,6 @@
  :templates (:dict ("base.html" "<title>{% block title %}Site{% endblock %}</title>
 <main>{% block body %}empty{% endblock %}</main>
 ") ("i" "{% block title %}I{% endblock %}"))
- :gap "template-protocol#21"
  :expected "<title>I</title>
 <main>empty</main>")
 
@@ -422,8 +418,81 @@ Ib")
  :template "{% macro m() %}M{% endmacro %}{% include 'i' %}"
  :context (:dict)
  :templates (:dict ("i" "{{ m() }}"))
- :gap "template-protocol#24"
+ :gap "template-protocol#31"
  :expected "M")
+
+(:case "include-without-context"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set y = 2 %}{% include 'i' without context %}"
+ :context (:dict ("x" 1))
+ :templates (:dict ("i" "[{{ x }}|{{ y }}]"))
+ :expected "[|]")
+
+(:case "include-without-context-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% for z in [3] %}{% include 'i' without context %}{% endfor %}"
+ :context (:dict)
+ :templates (:dict ("i" "[{{ z }}]"))
+ :expected "[]")
+
+(:case "include-without-context-no-macros"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% macro m() %}M{% endmacro %}{% include 'i' without context %}"
+ :context (:dict)
+ :templates (:dict ("i" "[{{ m is defined }}]"))
+ :expected "[False]")
+
+(:case "include-without-context-own-blocks"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% extends 'base.html' %}{% block title %}{% include 'i' without context %}{% endblock %}"
+ :context (:dict)
+ :templates (:dict ("base.html" "<title>{% block title %}Site{% endblock %}</title>
+<main>{% block body %}empty{% endblock %}</main>
+") ("i" "{% block title %}I{% endblock %}"))
+ :expected "<title>I</title>
+<main>empty</main>")
+
+(:case "include-without-context-globals"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% include 'i' without context %}"
+ :context (:dict)
+ :templates (:dict ("i" "{{ range(2) | list }}"))
+ :expected "[0, 1]")
+
+(:case "include-ignore-missing-without-context"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "a{% include 'missing' ignore missing without context %}b"
+ :context (:dict)
+ :expected "ab")
+
+(:case "include-without-context-set-does-not-leak"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set y = 2 %}{% include 'i' without context %}{{ y }}"
+ :context (:dict)
+ :templates (:dict ("i" "{% set y = 9 %}{{ y }}"))
+ :expected "92")
+
+(:case "super-no-parent-filtered"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% block b %}{{ super() | upper }}{% endblock %}"
+ :context (:dict)
+ :undefined-error "b")
+
+(:case "self-ancestor-block-in-loop"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% extends 'base.html' %}{% block body %}{% for i in [1] %}{{ self.title() }}{{ i }}{% endfor %}{% endblock %}"
+ :context (:dict)
+ :templates (:dict ("base.html" "<title>{% block title %}Site{% endblock %}</title>
+<main>{% block body %}empty{% endblock %}</main>
+"))
+ :expected "<title>Site</title>
+<main>Site1</main>")
+
+(:case "self-block-unscoped-sees-top-level"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set v = 1 %}{% block t %}[{{ v }}]{% endblock %}{% for v in [2] %}{{ self.t() }}{% endfor %}"
+ :context (:dict)
+ :expected "[1][1]")
 
 (:case "extends-missing"
  :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)

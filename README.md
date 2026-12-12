@@ -23,7 +23,7 @@ It also registers the filters, tests, and string and dict methods that chat temp
 
 ## Inheritance and include
 
-`extends`, `block`, `super()`, `self.name()` and `include` (`ignore missing`, a list of names, `with context`) lower onto template-protocol's `:include` and `:block`. Templates come from the environment's `:loader`:
+`extends`, `block` (`scoped` or not), `super()`, `self.name()` and `include` (`ignore missing`, a list of names, `with context` / `without context`) lower onto template-protocol's `:include` and `:block`. Templates come from the environment's `:loader`:
 
 ```lisp
 (let ((env (template-backend-jinja:make-jinja-environment
@@ -36,7 +36,7 @@ It also registers the filters, tests, and string and dict methods that chat temp
 ;; => "<title>Site - Home</title>"
 ```
 
-`extends` takes any expression: a variable, or a list (the first name the loader has). A missing template signals `template-not-found` (USE-VALUE a source, CONTINUE renders nothing). Not yet: `include … without context` (a syntax error for now, #24). Jinja renders a few cases differently today: unscoped blocks see the site's loop variables (#22), `self.name()` of a block only an ancestor defines renders empty (#23), an include inside an override of the same block (#21). The corpus records them as gaps.
+`extends` takes any expression: a variable, or a list (the first name the loader has). A missing template signals `template-not-found` (USE-VALUE a source, CONTINUE renders nothing). Since 0.5.0 (template-protocol 0.6.0) blocks follow Jinja 3.1: a plain `block` sees only top-level names, `block scoped` sees the loop around it, `self.name()` renders the active definition (also of a block only an ancestor defines), an included template's blocks are its own, `include … without context` sees only globals, and `include` with context sees the includer's macros. `super()` with no parent block signals `template-undefined-error` naming the block, as Jinja. One corpus gap left: an included template calling a macro of the includer (`{{ m() }}` in the included source) lowers to a global (template-protocol#31).
 
 ## Imports and macro values
 
@@ -53,7 +53,7 @@ It also registers the filters, tests, and string and dict methods that chat temp
 ;; => "<input name=a><input name=b>"
 ```
 
-A module sees no render data unless imported `with context`. Names starting with `_` are not exported (and `from` refuses them, as Jinja does). A missing module is `template-not-found` (USE-VALUE a source, CONTINUE: the module is undefined). One corpus gap: calling an undefined name from a `from` import is a render error, not Jinja's undefined error (template-protocol#27).
+A module sees no render data unless imported `with context`. Names starting with `_` are not exported (and `from` refuses them, as Jinja does). A missing module is `template-not-found` (USE-VALUE a source, CONTINUE: the module is undefined). Calling an undefined name or export signals `template-undefined-error` naming it, as Jinja.
 
 ## Limits
 
@@ -79,7 +79,7 @@ Override per environment (`(make-hf-chat-environment :limits '(:output-size 4000
 
 Brief: cl-stack [`docs/capabilities/template.md`](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/template.md), milestone T1.
 
-Status: 0.4.0, published on GHCR. 0.4.0 adds imports, macro values and a computed `extends` (#11); 0.3.0 added template inheritance and include (#9).
+Status: 0.5.0, published on GHCR. 0.5.0 moves to template-protocol 0.6.0: Jinja's block scoping, `self.name()`, `include … without context` and include block isolation (#13, #15). 0.4.0 added imports, macro values and a computed `extends` (#11); 0.3.0 added template inheritance and include (#9).
 
 Tests: `cl-repo test --system template-backend-jinja` (or `./check-feature.sh`). The expected outputs under `tests/corpus/` were made once with Jinja 3.1.6 and transformers 5.25.1 by `tools/gen_corpus.py`; the tests never run Python. Gated chat templates (Llama, Gemma) are not in the repo: render them locally with `tools/gen_corpus.py gated DIR` and set `TEMPLATE_JINJA_GATED_DIR=DIR` to test them.
 

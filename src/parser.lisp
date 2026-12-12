@@ -163,24 +163,28 @@
 ;;;   an unterminated string literal   its opening quote
 ;;;   an expression ending too early   the closing "}}" or "%}"
 
-;;; INHERITANCE (template-backend-jinja#9; template-protocol 0.3.0 :include,
-;;; :block, :call-super). Templates come from the environment's loader.
+;;; INHERITANCE (template-backend-jinja#9, #15; template-protocol 0.6.0
+;;; :include options, :block :scoped, :block-ref, :call-super). Templates
+;;; come from the environment's loader.
 ;;;   {% block b [scoped] [required] %}X{% endblock [b] %}
-;;;                  (:block "b" . X'). A name is defined once (else a
-;;;                  syntax error at the second tag). Scoped and unscoped
-;;;                  blocks lower alike: the body sees the variables at its
-;;;                  site (Jinja's unscoped block sees only top-level ones;
-;;;                  template-protocol#22). required is accepted, not checked.
+;;;                  (:block "b" :scoped nil . X'), scoped: (:block "b" . X').
+;;;                  A name is defined once (else a syntax error at the
+;;;                  second tag). required is accepted, not checked.
 ;;;   super()        inside a block body (no macro between): (:call-super) as
-;;;                  a whole output, (:capture (:call-super)) elsewhere.
-;;;                  Outside a block it is the global "super" (refused).
-;;;   self.b()       (:block "b" . B'), B' this template's own body of block
-;;;                  b, else empty (an ancestor's body: template-protocol#23);
-;;;                  in an expression (:capture (:block …)).
-;;;   {% include E [ignore missing] [with context] %}
-;;;                  (:include E' [:ignore-missing t]). E a name, a variable
-;;;                  or a list (the first one found). without context is a
-;;;                  syntax error for now (template-protocol#24).
+;;;                  a whole output, (:capture (:call-super)) elsewhere. In a
+;;;                  template without extends the own body is the last
+;;;                  definition, so super() there is Jinja's UndefinedError:
+;;;                  (:call (:get (:dict) "b") ()) / (:call-expr …), a
+;;;                  TEMPLATE-UNDEFINED-ERROR naming the block. Outside a
+;;;                  block it is the global "super" (refused).
+;;;   self.b()       (:block-ref "b"); in an expression (:capture (:block-ref "b")).
+;;;   {% include E [ignore missing] [with context | without context] %}
+;;;                  (:include E' [:ignore-missing t] :inherit-blocks nil):
+;;;                  an included template's blocks are its own. With
+;;;                  context and macros defined before the tag:
+;;;                  (:let (("m" (:macro "m"))...) (:include …)). without
+;;;                  context: (:include E' [:ignore-missing t] :with-context nil).
+;;;                  E a name, a variable or a list (the first one found).
 ;;;   {% extends E %}  E any expression (0.4.0: a variable, a list: the first
 ;;;                  name the loader has), at the top level, once (else a
 ;;;                  syntax error). The body becomes: the ops before the tag,
@@ -366,7 +370,7 @@ conditions. See the file header."
                (template `(:template (:syntax ,(jinja-syntax-keyword syntax)
                                               ,@(when *macros* `(:macros ,(reverse *macros*))))
                                      ,@(%lower-extends body))))
-          (%resolve-self-blocks template (%block-definitions template)))))))
+          (if *extends* template (%lower-orphan-super template)))))))
 
 ;;; ---- Bodies and statements ----
 
@@ -567,11 +571,11 @@ names (in parentheses or not) → a string or a list of strings."
     (when (member name *block-names* :test #'string=)
       (%fail begin "block '~A' defined twice" name))
     (push name *block-names*)
-    (%accept-name "scoped")
-    (%accept-name "required")
-    (let ((body (%parse-statements '("endblock") begin (list :block name))))
-      (%accept-name name)
-      `(:block ,name ,@body ,(%at begin)))))
+    (let ((scoped (%accept-name "scoped")))
+      (%accept-name "required")
+      (let ((body (%parse-statements '("endblock") begin (list :block name))))
+        (%accept-name name)
+        `(:block ,name ,@(unless scoped '(:scoped nil)) ,@body ,(%at begin))))))
 
 (defun %parse-extends (begin)
   (%advance)
@@ -586,16 +590,26 @@ names (in parentheses or not) → a string or a list of strings."
 (defun %parse-include (begin)
   (%advance)
   (let ((name (%parse-expression))
-        (ignore-missing nil))
+        (ignore-missing nil)
+        (with-context t))
     (when (and (%name-p (%cur) "ignore") (%name-p (%look) "missing"))
       (%advance) (%advance)
       (setf ignore-missing t))
     (when (and (%name-p (%cur) "with" "without") (%name-p (%look) "context"))
       (let ((tok (%advance)))
         (%advance)
-        (when (string= (tok-value tok) "without")
-          (%fail tok "include without context is not supported yet (template-protocol#24)"))))
-    `(:include ,name ,@(when ignore-missing '(:ignore-missing t)) ,(%at begin))))
+        (setf with-context (string= (tok-value tok) "with"))))
+    (let ((include `(:include ,name ,@(when ignore-missing '(:ignore-missing t))
+                              ,@(if with-context
+                                    '(:inherit-blocks nil)
+                                    '(:with-context nil))
+                              ,(%at begin))))
+      ;; With context the included template sees the macros defined so far.
+      (if (and with-context *macros*)
+          `(:let ,(loop for (m) in (reverse *macros*)
+                        collect `(,m (:macro ,m)))
+                 ,include)
+          include))))
 
 (defun %parse-import-context ()
   "[with context | without context] → :with-context options."
@@ -646,8 +660,12 @@ names (in parentheses or not) → a string or a list of strings."
   (and (consp x) (eq (car x) :at)))
 
 (defun %block-body (block)
-  "The ops of (:block NAME . OPS [(:at …)]), its own position removed."
-  (remove-if #'%at-form-p (cddr block)))
+  "The ops of (:block NAME [:scoped S] . OPS [(:at …)]), its own position
+and scope option removed."
+  (let ((ops (cddr block)))
+    (when (eq (first ops) :scoped)
+      (setf ops (cddr ops)))
+    (remove-if #'%at-form-p ops)))
 
 (defun %block-definitions (form)
   "Every (:block NAME …) op in FORM at any depth, in source order: an alist
@@ -673,19 +691,20 @@ names (in parentheses or not) → a string or a list of strings."
                                (nthcdr (1+ at) body))
               (:include ,parent ,@(when overrides `(:blocks ,overrides)) ,position)))))))
 
-(defun %resolve-self-blocks (form definitions &optional visiting)
-  "FORM with each (:%self-block NAME [(:at …)]) replaced by (:block NAME .
-BODY), BODY this template's own definition of NAME (DEFINITIONS), else
-empty."
+(defun %lower-orphan-super (form &optional block)
+  "FORM, a template without {% extends %}, with each super() of a block body
+(BLOCK the innermost block's name) lowered to a call of an undefined named
+after the block: the template's own body is the last definition of its
+blocks, so Jinja raises UndefinedError (no parent block) there."
   (cond ((atom form) form)
-        ((eq (car form) :%self-block)
-         (let* ((name (second form))
-                (body (unless (member name visiting :test #'string=)
-                        (cdr (assoc name definitions :test #'string=)))))
-           `(:block ,name
-                    ,@(%resolve-self-blocks body definitions (cons name visiting))
-                    ,@(remove-if-not #'%at-form-p (cddr form)))))
-        (t (mapcar (lambda (x) (%resolve-self-blocks x definitions visiting)) form))))
+        ((and (eq (car form) :capture) (equal (cdr form) '((:call-super))))
+         `(:call-expr (:get (:dict) ,block) ()))
+        ((eq (car form) :call-super)
+         `(:call (:get (:dict) ,block) () ,@(cdr form)))
+        ((and (eq (car form) :block) (stringp (second form)))
+         (list* :block (second form)
+                (mapcar (lambda (x) (%lower-orphan-super x (second form))) (cddr form))))
+        (t (mapcar (lambda (x) (%lower-orphan-super x block)) form))))
 
 (defun %innermost-block-p ()
   "Is the parse inside a {% block %} body, with no macro between?"
@@ -700,7 +719,7 @@ empty."
          `(:call ,(second expr) ,(third expr) ,at))
         ((and (consp expr) (eq (car expr) :capture) (= (length expr) 2)
               (consp (second expr))
-              (member (car (second expr)) '(:call-super :%self-block)))
+              (member (car (second expr)) '(:call-super :block-ref)))
          (append (second expr) (list at)))
         ((and (consp expr) (eq (car expr) :global)
               (string= (second expr) "raise_exception")
@@ -962,7 +981,7 @@ global."
   (declare (ignore tok))
   (cond ((and (null args) (consp callee) (eq (car callee) :get)
               (equal (second callee) '(:var "self")) (stringp (third callee)))
-         `(:capture (:%self-block ,(third callee))))
+         `(:capture (:block-ref ,(third callee))))
         ((and (consp callee) (eq (car callee) :get) (stringp (third callee))
               (consp (second callee)) (eq (car (second callee)) :var)
               (member (second (second callee)) *module-names* :test #'string=))
