@@ -107,8 +107,9 @@
                               (render-in mode "{% set x = 1 %}{{ x() }}" nil))))
             :error)
         (format nil "a number is not callable (~(~A~))" mode))
-    (ok (eq (first (outcome (lambda ()
-                              (render-in mode "{% import 'forms' as f %}{{ f.nope() }}" nil
-                                         :templates +import-templates+))))
-            :error)
-        (format nil "a missing export is not callable (~(~A~))" mode))))
+    ;; Jinja: calling an undefined raises UndefinedError (template-protocol#27).
+    (ok (equal (outcome (lambda ()
+                          (render-in mode "{% import 'forms' as f %}{{ f.nope() }}" nil
+                                     :templates +import-templates+)))
+               '(:undefined-error "nope"))
+        (format nil "a missing export is undefined (~(~A~))" mode))))

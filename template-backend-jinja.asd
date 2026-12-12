@@ -5,7 +5,7 @@
   :license "MIT"
   ;; template-protocol: the IR, registries, conditions and emitters.
   ;; json-protocol: the context data model; tojson through ENCODE :style :python.
-  :depends-on ((:version "template-protocol" "0.5.0")
+  :depends-on ((:version "template-protocol" "0.6.0")
                (:version "json-protocol" "0.3.0"))
   :pathname "src"
   :serial t
