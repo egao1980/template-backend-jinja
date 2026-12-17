@@ -319,6 +319,19 @@ name. An include with context binds only the macros not shadowed here.")
     (error 'template-syntax-error :name *name* :line line :column column
                                   :message (apply #'format nil control arguments))))
 
+(defvar *parse-depth* 0
+  "Bodies and expressions open around the parser's position (#34).")
+
+(defmacro %nested ((tok) &body body)
+  "BODY one level deeper. The parser is recursive descent, so past
+template-protocol's *TEMPLATE-NESTING-LIMIT* (the validator's limit) the
+source is a TEMPLATE-SYNTAX-ERROR at TOK, before the control stack runs out."
+  `(let ((*parse-depth* (1+ *parse-depth*)))
+     (when (> *parse-depth* template-protocol:*template-nesting-limit*)
+       (%fail ,tok "nested deeper than ~D levels (*template-nesting-limit*)"
+              template-protocol:*template-nesting-limit*))
+     ,@body))
+
 (defun %describe (tok)
   (case (tok-kind tok)
     ((:name :op) (tok-value tok))
@@ -457,35 +470,36 @@ value of PARSE-TEMPLATE on a JINJA-SYNTAX. An op TEXT-MAP does not hold gives
   "Ops up to a block tag named in END-NAMES (its name consumed): (values OPS
 END-NAME END-BEGIN-TOKEN). At the end of the source with END-NAMES: an
 unclosed block, reported at OPEN."
-  (let ((ops '()))
-    (loop
-      (let ((tok (%cur)))
-        (ecase (tok-kind tok)
-          (:text (%advance) (push (%text-op tok) ops))
-          (:var-begin
-           (%advance)
-           (let ((expr (%parse-tuple)))
-             (%expect-kind :var-end)
-             (push (%output-op expr (%at tok)) ops)))
-          (:block-begin
-           (let ((name-tok (%look)))
-             (when (and end-names (%name-p name-tok) (member (tok-value name-tok) end-names
-                                                             :test #'string=))
-               (%advance) (%advance)
-               (return (values (nreverse ops) (tok-value name-tok) tok))))
-           (%advance)
-           (let ((op (%parse-statement tok)))
-             (%expect-kind :block-end)
-             (cond ((null op))
-                   ((eq (car op) :%ops) (dolist (x (rest op)) (push x ops)))
-                   (t (push op ops)))))
-          (:eof
-           (when end-names
-             (%fail open "unexpected end of template: the block is not closed (expected ~{'~A'~^ or ~})"
-                    end-names))
-           (return (values (nreverse ops) nil nil)))
-          ((:var-end :block-end :name :string :integer :float :op)
-           (%fail tok "unexpected '~A'" (%describe tok))))))))
+  (%nested ((%cur))
+           (let ((ops '()))
+             (loop
+               (let ((tok (%cur)))
+                 (ecase (tok-kind tok)
+                   (:text (%advance) (push (%text-op tok) ops))
+                   (:var-begin
+                    (%advance)
+                    (let ((expr (%parse-tuple)))
+                      (%expect-kind :var-end)
+                      (push (%output-op expr (%at tok)) ops)))
+                   (:block-begin
+                    (let ((name-tok (%look)))
+                      (when (and end-names (%name-p name-tok) (member (tok-value name-tok) end-names
+                                                                      :test #'string=))
+                        (%advance) (%advance)
+                        (return (values (nreverse ops) (tok-value name-tok) tok))))
+                    (%advance)
+                    (let ((op (%parse-statement tok)))
+                      (%expect-kind :block-end)
+                      (cond ((null op))
+                            ((eq (car op) :%ops) (dolist (x (rest op)) (push x ops)))
+                            (t (push op ops)))))
+                   (:eof
+                    (when end-names
+                      (%fail open "unexpected end of template: the block is not closed (expected ~{'~A'~^ or ~})"
+                             end-names))
+                    (return (values (nreverse ops) nil nil)))
+                   ((:var-end :block-end :name :string :integer :float :op)
+                    (%fail tok "unexpected '~A'" (%describe tok)))))))))
 
 (defun %parse-statements (end-names open &optional frame)
   "The rest of a tag (its %}) and the body up to END-NAMES, with FRAME pushed.
@@ -540,7 +554,7 @@ if body has none: its sets stay visible)."
   (let ((test (%parse-tuple :condexpr nil)))
     (multiple-value-bind (body end end-begin) (%parse-statements '("elif" "else" "endif") open)
       (cond ((string= end "elif")
-             `(:if ,test ,body (,(%parse-if-rest end-begin open)) ,(%at begin)))
+             `(:if ,test ,body (,(%nested (end-begin) (%parse-if-rest end-begin open))) ,(%at begin)))
             ((string= end "else")
              (let ((else (%parse-statements '("endif") open)))
                (if else
@@ -997,7 +1011,8 @@ and scope option removed."
 ;;; ---- Expressions (jinja2 3.1.6 parser.py, level by level) ----
 
 (defun %parse-expression (&optional (condexpr t))
-  (if condexpr (%parse-condexpr) (%parse-or)))
+  (%nested ((%cur))
+           (if condexpr (%parse-condexpr) (%parse-or))))
 
 (defun %parse-tuple (&key (condexpr t) extra-end explicit-parens)
   (let ((items '()) (tuple-p nil))
@@ -1020,7 +1035,7 @@ and scope option removed."
     (loop while (%accept-name "if")
           do (let* ((e2 (%parse-or))
                     (e3 (if (%accept-name "else")
-                            (%parse-condexpr)
+                            (%nested ((%cur)) (%parse-condexpr))
                             '(:global "jinja:undefined"))))
                (setf e1 `(:cond ,e2 ,e1 ,e3))))
     e1))
@@ -1035,7 +1050,7 @@ and scope option removed."
 
 (defun %parse-not ()
   (if (%accept-name "not")
-      `(:not ,(%parse-not))
+      (%nested ((%cur)) `(:not ,(%parse-not)))
       (%parse-compare)))
 
 (defun %parse-compare ()
@@ -1092,9 +1107,9 @@ and scope option removed."
 
 (defun %parse-unary (&optional (with-filter t))
   (let ((node (cond ((%accept-op "-")
-                     (let ((x (%parse-unary nil)))
+                     (let ((x (%nested ((%cur)) (%parse-unary nil))))
                        (if (realp x) (- x) `(:neg ,x))))
-                    ((%accept-op "+") (%parse-unary nil))
+                    ((%accept-op "+") (%nested ((%cur)) (%parse-unary nil)))
                     (t (%parse-primary)))))
     (setf node (%parse-postfix node))
     (if with-filter (%parse-filter-expr node) node)))

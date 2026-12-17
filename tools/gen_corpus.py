@@ -228,6 +228,11 @@ group("expressions")([
     ("dict-literal", "{{ {'a': 1, 'b': [true]} }}", {}, {}),
     ("parenthesized", "{{ (('x')) }}", {}, {}),
     ("truthiness", "{% for v in [0, 1, '', 'a', [], [0], none, true] %}{{ 'T' if v else 'F' }}{% endfor %}", {}, {}),
+    # 2026-12-17 review (template-backend-jinja#29, #32, #35)
+    ("literal-float-out-of-range", "{{ 1e400 }} {{ 1e-400 }} {{ 1e308 }} {{ 5e-324 }} {{ 0e999 }} {{ 1.5e3 }}", {}, {}),
+    ("namespace-holds-itself", "{% set ns = namespace() %}{% set ns.x = ns %}{{ ns }}", {}, {}),
+    ("namespace-holds-itself-in-list", "{% set ns = namespace(a=1) %}{% set ns.l = [ns, {'k': ns}] %}{{ ns }}", {}, {}),
+    ("percent-tuple", "{{ '%s-%s' % (1, 2) }} {{ '%05.1f|%-3d|%x' % (2.25, 7, 255) }} {{ '%r' % ('a',) }}", {}, {}),
 ])
 
 group("statements")([
@@ -389,6 +394,18 @@ group("filters")([
     ("wordcount", "{{ 'one two  three' | wordcount }}", {}, {}),
     ("chained", "{{ '  Hello  ' | trim | lower | replace('l', 'L') | length }}", {}, {}),
     ("filter-precedence", "{{ 1 + [1, 2] | length }} {{ -3 | abs }} {{ not '' | length }}", {}, {}),
+    # 2026-12-17 review (template-backend-jinja#29, #30, #33, #35)
+    ("float-int-exponents", "{{ '1e400' | float }} {{ '-1e400' | float }} {{ '1e-400' | float }} {{ '1e-400' | int }} {{ ('9' * 400) | float }} {{ ('0.' ~ '0' * 400 ~ '1e400') | float }} {{ '-0.0' | float }} {{ '1_000.5' | float }}", {}, {}),
+    ("int-digits", "{{ ('9' * 5000) | int }} {{ ('9' * 4300) | int | string | length }}", {}, {}),
+    ("round-extremes", "{{ 1.5 | round(400) }} {{ 1.5 | round(-400) }} {{ -1.5 | round(-400) }} {{ 1 | round(-400) }} {{ 15 | round(-1) }} {{ 5 | round(-1) }} {{ 2.675 | round(2) }} {{ 1e300 | round(-308) }} {{ 42 | round }} {{ 1.5 | round(308, 'ceil') }} {{ 1.5 | round(-323, 'ceil') }} {{ 15 | round(-1, 'ceil') }}", {}, {}),
+    ("unique-mixed", "{{ [1, 1.0, true, 'a', 'A', none, (1, 2), (1, 2), 2] | unique | list }} {{ ['a', 'A'] | unique(case_sensitive=true) | list }}", {}, {}),
+    ("unique-unhashable", "{{ [[1], [1]] | unique | list }}", {}, {}),
+    ("format-positional", "{{ '%s' | format('a') }} {{ '%s-%s' | format(1, 2) }} {{ '%%|%s' | format(true) }} {{ '%d %i %u' | format(3.9, true, -2.5) }} {{ '%s' | format([1, 'a']) }}", {}, {}),
+    ("format-keywords", "{{ '%(a)s+%(b)r' | format(a=1, b='x') }} {{ '%s %(a)s' | format(a=1) }}", {}, {}),
+    ("format-flags-width-precision", "{{ '%5.2f|%-6d|%06.1f|%+d|% d' | format(3.14159, 42, 2.5, 7, 7) }} {{ '%.3s|%10s|%-10s|' | format('abcdef', 'r', 'l') }} {{ '%*d|%-*d|%.*f' | format(5, 1, 4, 2, 2, 3.14159) }} {{ '%5s|%-5s|' | format(none, true) }}", {}, {}),
+    ("format-integers-chars", "{{ '%x %X %o %#x %#o %c %c' | format(255, 255, 8, 255, 8, 65, 'z') }} {{ '%r %a' | format('\u00e9', '\u00e9') }}", {}, {}),
+    ("format-floats", "{{ '%e %E %g %G %g %g' | format(12345.678, 0.000123, 12345.678, 1e-10, 100000, 1000000) }} {{ '%.0f %.1f %f' | format(2.5, 0.25, 1e20) }} {{ '%g %g %g %#g' | format(0.0001, 0.00001, 123456789, 1.5) }} {{ '%.2e' | format(0) }} {{ '%f' | format(-0.0) }}", {}, {}),
+    ("format-hf-chat", "{{ '%s: %d' | format('n', 3) }}", {}, {"syntax": "hf-chat"}),
 ])
 
 group("tests")([

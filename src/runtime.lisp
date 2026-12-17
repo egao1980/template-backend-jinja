@@ -9,21 +9,46 @@
 
 ;;; ---- Python's calling convention ----
 ;;;
-;;; template-protocol calls an entry with the positional arguments, then the
-;;; keyword arguments as keywords (registries.lisp). DEFPY gives a function
-;;; Python's positional-or-keyword parameters:
+;;; template-protocol calls an entry with the positional arguments, then
+;;; :REST-KEYWORDS and a table of the keyword arguments (registries.lisp;
+;;; registry.lisp registers every entry :REST-KEYWORDS T, #33). DEFPY gives a
+;;; function Python's positional-or-keyword parameters:
 ;;;   VAR            required
 ;;;   (VAR DEFAULT)  optional; DEFAULT is evaluated per call
 ;;;   &rest VAR      extra positional arguments (*args)
-;;;   &kwargs VAR    extra keyword arguments, a plist (**kwargs)
-;;; A parameter's keyword is its name (DEFAULT_VALUE → :DEFAULT_VALUE).
-;;; Binding errors are Python's TypeErrors (TEMPLATE-RENDER-ERROR).
+;;;   &kwargs VAR    extra keyword arguments, a plist of name strings (**kwargs)
+;;; A keyword argument binds the parameter of the same name, case-sensitively
+;;; (default_value= → DEFAULT_VALUE). Binding errors are Python's TypeErrors
+;;; (TEMPLATE-RENDER-ERROR).
+
+(defun %reverse-plist (plist)
+  "PLIST built by pushing value then key: the pairs in their original order."
+  (let ((out '()))
+    (loop for (v k) on plist by #'cddr do (setf out (list* k v out)))
+    out))
 
 (defun %split-call (args)
-  "(values POSITIONAL KEYWORD-PLIST): keyword arguments start at the first
-keyword that is not :NULL (no other keyword is ever a data value)."
-  (let ((i (position-if (lambda (x) (and (keywordp x) (not (eq x :null)))) args)))
-    (if i (values (subseq args 0 i) (nthcdr i args)) (values args '()))))
+  "(values POSITIONAL KEYWORDS), KEYWORDS a plist of name strings and values.
+Entries are registered :REST-KEYWORDS T (registry.lisp), so template-protocol
+calls them as (positional... :REST-KEYWORDS TABLE): every value before the
+marker is positional, keywords in the data included (#33). A Lisp caller
+without the marker passes keyword arguments as keywords (template-protocol's
+NIL convention): they start at the first keyword that is not :NULL."
+  (let ((n (length args)))
+    (if (and (>= n 2)
+             (eq (nth (- n 2) args) :rest-keywords)
+             (hash-table-p (nth (1- n) args)))
+        (values (subseq args 0 (- n 2))
+                (let ((plist '()))
+                  (maphash (lambda (k v) (setf plist (list* v k plist))) (nth (1- n) args))
+                  (%reverse-plist plist)))
+        (let ((i (position-if (lambda (x) (and (keywordp x) (not (eq x :null)))) args)))
+          (if i
+              (values (subseq args 0 i)
+                      (loop for (k v) on (nthcdr i args) by #'cddr
+                            collect (if (symbolp k) (string-downcase (symbol-name k)) k)
+                            collect v))
+              (values args '()))))))
 
 (defun %bind-python (function-name keys required defaults rest-p kwargs-p args)
   (multiple-value-bind (positional keywords) (%split-call args)
@@ -38,14 +63,15 @@ keyword that is not :NULL (no other keyword is ever a data value)."
         (%python-error "~A() takes ~D positional arguments but ~D were given"
                        function-name n (length positional)))
       (loop for (k v) on keywords by #'cddr
-            do (let ((i (position k keys)))
+            do (let ((i (position k keys :test (lambda (name key)
+                                                 (string= name (string-downcase (symbol-name key)))))))
                  (cond (i
                         (unless (eq (aref slots i) '%unset)
-                          (%python-error "~A() got multiple values for argument '~(~A~)'"
+                          (%python-error "~A() got multiple values for argument '~A'"
                                          function-name k))
                         (setf (aref slots i) v))
                        (kwargs-p (setf kwrest (list* v k kwrest)))
-                       (t (%python-error "~A() got an unexpected keyword argument '~(~A~)'"
+                       (t (%python-error "~A() got an unexpected keyword argument '~A'"
                                          function-name k)))))
       (dotimes (i n)
         (when (eq (aref slots i) '%unset)
@@ -55,7 +81,7 @@ keyword that is not :NULL (no other keyword is ever a data value)."
               (setf (aref slots i) (nth (- i required) defaults)))))
       (append (coerce slots (quote list))
               (when rest-p (list (nreverse extra)))
-              (when kwargs-p (list (nreverse kwrest)))))))
+              (when kwargs-p (list (%reverse-plist kwrest)))))))
 
 (defmacro defpy (name python-name (&rest params) &body body)
   "Define NAME, a function with Python's parameters PARAMS (file header)."
@@ -161,19 +187,46 @@ item itself. LOWER: ignore_case postprocess. DEFAULT: for undefined parts."
                                          (lambda (a b) (%py-lt (car b) (car a)))
                                          (lambda (a b) (%py-lt (car a) (car b))))))))
 
+(defun %kwarg (kwargs name)
+  "(values VALUE FOUND-P) of NAME in KWARGS, a plist of name strings."
+  (loop for (k v) on kwargs by #'cddr
+        when (string= k name) do (return (values v t))
+        finally (return (values nil nil))))
+
+(defun %entry-keywords (rest-keywords kwargs)
+  "KWARGS (a plist of name strings and values) as the keyword tail of an entry
+registered with REST-KEYWORDS (template-protocol registries.lisp): NIL, each
+name as its existing keyword (never interned; none: TypeError); T or a list,
+:REST-KEYWORDS and a table of the names not listed, then the listed ones as
+keywords."
+  (let ((table (and rest-keywords (make-hash-table :test 'equal)))
+        (listed '()))
+    (loop for (name value) on kwargs by #'cddr
+          do (if (and rest-keywords
+                      (not (and (consp rest-keywords)
+                                (member name rest-keywords :test #'string=))))
+                 (setf (gethash name table) value)
+                 (let ((keyword (find-symbol (string-upcase name) :keyword)))
+                   (unless keyword
+                     (%python-error "got an unexpected keyword argument '~A'" name))
+                   (setf listed (list* value keyword listed)))))
+    (append (and table (list :rest-keywords table)) (%reverse-plist listed))))
+
 (defun %call-registered (kind name value args kwargs)
   "Jinja's environment.call_filter / call_test by NAME, resolved in the
-environment of the render in progress (template-protocol 0.2.3
-CURRENT-TEMPLATE-ENVIRONMENT: its own registry, then the global one)."
+environment of the render in progress (its own registry, then the global
+one) and checked against its profile (template-protocol 0.11.0
+FIND-PERMITTED-TEMPLATE-ENTRY): map('name') and select('name') reach only
+what {{ x | name }} and x is name may (#28). KWARGS: a plist of name strings
+and values."
   (unless (stringp name)
     (%python-error "a ~(~A~) name must be a string" kind))
-  (let* ((env (template-protocol:current-template-environment))
-         (fn (ecase kind
-               (:filter (template-protocol:find-template-filter name env))
-               (:test (template-protocol:find-template-test name env)))))
+  (multiple-value-bind (fn safe rest-keywords)
+      (template-protocol:find-permitted-template-entry kind name)
+    (declare (ignore safe))
     (unless fn
       (%python-error "No ~(~A~) named '~A'." kind name))
-    (apply fn value (append args kwargs))))
+    (apply fn value (append args (%entry-keywords rest-keywords kwargs)))))
 
 (defun %vector (list) (coerce list 'simple-vector))
 
@@ -241,6 +294,32 @@ CURRENT-TEMPLATE-ENVIRONMENT: its own registry, then the global one)."
         ((null value) 0d0)
         ((stringp value) (%parse-py-float value))
         (t nil)))
+
+(defun %py-percent (string positional &key lookup mapping-p)
+  "Python's STRING % ARGS as a string (%PY-FORMAT-INTO into a fresh text
+capture)."
+  (let ((emitter (template-protocol:emitter-capture-emitter
+                  (make-instance 'template-protocol:text-emitter))))
+    (%py-format-into emitter string lookup positional mapping-p)
+    (template-protocol:emitter-capture-result emitter)))
+
+(defpy %f-format "format" (value &rest args &kwargs kwargs)
+  ;; Jinja's do_format: soft_str(value) % (kwargs or args) (#35).
+  (when (and args kwargs)
+    (%python-error "can't handle positional and keyword arguments at the same time"))
+  (let ((string (jinja-string value)))
+    (if kwargs
+        (let ((table (make-hash-table :test 'equal)))
+          (loop for (k v) on kwargs by #'cddr do (setf (gethash k table) v))
+          (%py-percent string (list table)
+                       :lookup (lambda (key) (%kwarg kwargs key))
+                       :mapping-p t))
+        (%py-percent string args))))
+
+(defmethod template-protocol:template-modulo ((a string) (b jinja-tuple))
+  "Python's str % tuple: printf-style formatting with the tuple's items as
+the positional arguments (#35)."
+  (%py-percent a (coerce (%seq b) 'list)))
 
 (defpy %f-float "float" (value (default 0d0))
   (or (%to-float value) default))
@@ -315,13 +394,14 @@ CURRENT-TEMPLATE-ENVIRONMENT: its own registry, then the global one)."
   (if (not (%truthy value))
       (vector)
       (let ((items (%py-items value)))
-        (if (and (null args) (getf kwargs :attribute))
-            (let ((attribute (getf kwargs :attribute))
-                  (default (getf kwargs :default)))
-              (remf kwargs :attribute)
-              (remf kwargs :default)
-              (when kwargs
-                (%python-error "Unexpected keyword argument '~(~A~)'" (first kwargs)))
+        (if (and (null args) (nth-value 1 (%kwarg kwargs "attribute")))
+            (let ((attribute (%kwarg kwargs "attribute"))
+                  (default (%kwarg kwargs "default"))
+                  (others (loop for (k v) on kwargs by #'cddr
+                                unless (member k '("attribute" "default") :test #'string=)
+                                  collect k)))
+              (when others
+                (%python-error "Unexpected keyword argument '~A'" (first others)))
               (%vector (mapcar (%attrgetter attribute
                                             :default (and default (not (%none-p default)) default))
                                items)))
@@ -422,6 +502,10 @@ CURRENT-TEMPLATE-ENVIRONMENT: its own registry, then the global one)."
       (%vector (reverse (%py-items value)))))
 
 (defpy %f-round "round" (value (precision 0) (method "common"))
+  ;; Python's own bounds keep the cost constant whatever PRECISION is (#30):
+  ;; float round() returns x past 323 digits and 0.0 * x below -308; an int
+  ;; shorter than -PRECISION digits rounds to 0; ceil / floor raise as
+  ;; x * 10**precision does in Python.
   (unless (member method '("common" "ceil" "floor") :test #'equal)
     (%python-error "method must be common, ceil or floor"))
   (let ((x (%number-value value))
@@ -429,14 +513,28 @@ CURRENT-TEMPLATE-ENVIRONMENT: its own registry, then the global one)."
     (unless x (%python-error "type ~A doesn't define __round__ method" (%py-type-name value)))
     (cond ((string= method "common")
            (if (and (integerp x) (not (floatp value)))
-               (if (>= p 0) x (let ((s (expt 10 (- p)))) (* s (round x s))))
-               (let ((s (expt 10 p)))
-                 (float (/ (round (* (rational x) s)) s) 1d0))))
+               (cond ((>= p 0) x)
+                     ((<= (* (1+ (integer-length (abs x))) 0.30103d0) (- p)) 0)
+                     (t (let ((s (expt 10 (- p)))) (* s (round x s)))))
+               (let ((x (float x 1d0)))
+                 (cond ((%float-special x) x)
+                       ((> p 323) x)
+                       ((< p -308) (* 0d0 x))
+                       (t (let ((s (expt 10 p)))
+                            (%rational-to-double (/ (round (* (rational x) s)) s))))))))
+          ((> p 308) (%python-error "int too large to convert to float"))
+          ((< p -323) (%python-error "division by zero"))
           (t
-           (let* ((s (if (>= p 0) (expt 10 p) (expt 10d0 p)))
-                  (y (* (float x 1d0) s))
-                  (r (if (string= method "floor") (floor y) (ceiling y))))
-             (float (/ r s) 1d0))))))
+           (flet ((float-op (op a b)
+                    (handler-case (funcall op a b)
+                      (floating-point-overflow ()
+                        (%rational-to-double (if (minusp (* (signum a) (signum b))) (- (expt 10 400)) (expt 10 400)))))))
+             (let* ((s (%rational-to-double (expt 10 p)))
+                    (y (float-op #'* (float x 1d0) s)))
+               (when (%float-special y)
+                 (%python-error "cannot convert float ~A to integer"
+                                (if (string= (%float-special y) "nan") "NaN" "infinity")))
+               (float-op #'/ (float (if (string= method "floor") (floor y) (ceiling y)) 1d0) s)))))))
 
 (defpy %f-safe "safe" (value)
   (jinja-string value))
@@ -469,13 +567,30 @@ CURRENT-TEMPLATE-ENVIRONMENT: its own registry, then the global one)."
   (%py-strip (jinja-string value) chars))
 
 (defpy %f-unique "unique" (value (case_sensitive nil) (attribute :null))
+  ;; Python's set: str, number, bool and None keys are hashed (an EQUAL table
+  ;; on a normalised key: 1, 1.0 and True are one key), so the cost is linear
+  ;; (#30); a list or dict is unhashable (TypeError); other keys (tuples,
+  ;; namespaces) are compared with == one by one.
   (let ((key (%attrgetter attribute :lower (not (%truthy case_sensitive))))
+        (hashed (make-hash-table :test 'equal))
         (seen '()) (out '()))
     (dolist (item (%py-items value))
-      (let ((k (funcall key item)))
-        (unless (member k seen :test #'%py-eq)
-          (push k seen)
-          (push item out))))
+      (let* ((k (funcall key item))
+             (n (%number-value k))
+             (h (cond ((stringp k) k)
+                      ((%none-p k) k)
+                      ((and n (not (and (floatp n) (%float-special n)))) (rational n))
+                      ((and (or (%sequence-p k) (%mapping-p k)) (not (%tuple-p k)))
+                       (%python-error "cannot use '~A' as a set element (unhashable type: '~:*~A')"
+                                      (%py-type-name k)))
+                      (t '%unhashed))))
+        (if (eq h '%unhashed)
+            (unless (member k seen :test #'%py-eq)
+              (push k seen)
+              (push item out))
+            (unless (nth-value 1 (gethash h hashed))
+              (setf (gethash h hashed) t)
+              (push item out)))))
     (%vector (nreverse out))))
 
 (defpy %f-wordcount "wordcount" (s)
@@ -498,16 +613,20 @@ CURRENT-TEMPLATE-ENVIRONMENT: its own registry, then the global one)."
         (t (%python-error "keys must be str, int, float, bool or None, not ~A"
                           (%py-type-name k)))))
 
-(defun %json-data (x)
+(defun %json-data (x &optional (depth 0))
   "X in json-protocol's data model: mappings as alists in their own order (an
-empty one an empty hash table), sequences as vectors."
+empty one an empty hash table), sequences as vectors. Nested deeper than
+Python's recursion limit: RecursionError (#32), before the encoder recurses."
+  (when (> depth +max-repr-depth+)
+    (%python-error "maximum recursion depth exceeded while encoding a JSON object"))
   (cond ((or (stringp x) (realp x) (eq x t) (null x) (%none-p x)) x)
         ((%mapping-p x)
          (let ((entries (%mapping-entries x)))
            (if entries
-               (loop for (k . v) in entries collect (cons (%json-key k) (%json-data v)))
+               (loop for (k . v) in entries
+                     collect (cons (%json-key k) (%json-data v (1+ depth))))
                (make-hash-table :test 'equal))))
-        ((%sequence-p x) (map 'simple-vector #'%json-data (%seq x)))
+        ((%sequence-p x) (map 'simple-vector (lambda (v) (%json-data v (1+ depth))) (%seq x)))
         (t (%python-error "Object of type ~A is not JSON serializable" (%py-type-name x)))))
 
 (defun %json-indent (indent)
@@ -515,6 +634,30 @@ empty one an empty hash table), sequences as vectors."
         ((stringp indent) indent)
         ((integerp indent) (%check-size indent) (max indent 0))
         (t (%python-error "indent must be an int or a str"))))
+
+(defun %json-indented (data indent thunk &optional (per-item 0))
+  "THUNK's JSON text of DATA (%JSON-DATA's model) encoded with INDENT (NIL, a
+width or a string) and separators of PER-ITEM characters in all, its size
+checked against :value-size before building it: each element and each
+closing bracket of a non-empty container at depth D adds a line break and D
+indents (#31). The text is checked again after."
+  (when (or indent (plusp per-item))
+    (let ((width (cond ((null indent) 0) ((stringp indent) (length indent)) (t indent)))
+          (total 0))
+      (labels ((walk (x depth)
+                 (let ((children (cond ((stringp x) nil)
+                                       ((vectorp x) (coerce x 'list))
+                                       ((and (consp x) (consp (first x))) (mapcar #'cdr x))
+                                       (t nil))))
+                   (when children
+                     (incf total (+ (* (1+ (length children)) (1+ (* depth width)))
+                                    (* (length children) (+ width per-item))))
+                     (%check-size total)
+                     (dolist (c children) (walk c (1+ depth)))))))
+        (walk data 0))))
+  (let ((text (funcall thunk)))
+    (%check-size (length text))
+    text))
 
 (defun %html-safe (s)
   (with-output-to-string (out)
@@ -527,23 +670,34 @@ empty one an empty hash table), sequences as vectors."
                (t (write-char c out))))))
 
 (defpy %f-tojson "tojson" (value (indent :null))
-  (%html-safe (json-protocol:encode (%json-data value) :style :python
-                                                       :sort-keys t :ensure-ascii t
-                                                       :indent (%json-indent indent))))
+  (let ((data (%json-data value)) (indent (%json-indent indent)))
+    (%html-safe (%json-indented data indent
+                                (lambda ()
+                                  (json-protocol:encode data :style :python
+                                                             :sort-keys t :ensure-ascii t
+                                                             :indent indent))))))
 
 (defpy %f-tojson-hf-chat "tojson" (x (ensure_ascii nil) (indent :null) (separators :null)
                                      (sort_keys nil))
-  (let ((separators (if (%none-p separators) nil (%py-items separators))))
+  (let ((separators (if (%none-p separators) nil (%py-items separators)))
+        (data (%json-data x))
+        (indent (%json-indent indent)))
     (when (and separators (/= (length separators) 2))
       (%python-error "separators must be an (item_separator, key_separator) pair"))
-    (apply #'json-protocol:encode (%json-data x)
-           :style :python
-           :ensure-ascii (%truthy ensure_ascii)
-           :indent (%json-indent indent)
-           :sort-keys (%truthy sort_keys)
-           (when separators
-             (list :item-separator (%check-string (first separators) "item separator")
-                   :key-separator (%check-string (second separators) "key separator"))))))
+    (when separators
+      (%check-string (first separators) "item separator")
+      (%check-string (second separators) "key separator"))
+    (%json-indented data indent
+                    (lambda ()
+                      (apply #'json-protocol:encode data
+                             :style :python
+                             :ensure-ascii (%truthy ensure_ascii)
+                             :indent indent
+                             :sort-keys (%truthy sort_keys)
+                             (when separators
+                               (list :item-separator (first separators)
+                                     :key-separator (second separators)))))
+                    (if separators (+ (length (first separators)) (length (second separators))) 0))))
 
 ;;; ---- Tests ----
 

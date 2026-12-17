@@ -139,34 +139,40 @@ CONSUMED-NEWLINE-P), or NIL."
             (%match-block-close src (%skip-spaces src (+ i 6)) trim-blocks)
           (when end (values end sign newline-p)))))))
 
+(defconstant +max-str-digits+ 4300
+  "Python's int_max_str_digits: a longer decimal integer literal is refused
+at compile time (ValueError in Jinja), before parsing it (#30).")
+
 (defun %scan-number (src p)
   "A number token at P (a digit): (values KIND VALUE END)."
   (let ((n (length src)))
     ;; float: (?<!\.) D ( (\.D)? e[+-]?D | \.D )
     (let ((int-end (%digit-run-end src p 10)))
       (when (or (zerop p) (char/= (char src (1- p)) #\.))
-        (let ((mantissa (%digits-value src p int-end 10)) (scale 0) (j int-end) (float-p nil))
+        (let ((digits (remove #\_ (subseq src p int-end))) (point-shift 0) (exponent "") (esign 1)
+              (j int-end) (float-p nil))
           (when (and (< j n) (char= (char src j) #\.))
             (let ((frac-end (%digit-run-end src (1+ j) 10)))
               (when frac-end
-                (let ((digits (remove #\_ (subseq src (1+ j) frac-end))))
-                  (setf mantissa (+ (* mantissa (expt 10 (length digits))) (parse-integer digits))
-                        scale (- (length digits))
+                (let ((frac (remove #\_ (subseq src (1+ j) frac-end))))
+                  (setf digits (concatenate 'string digits frac)
+                        point-shift (- (length frac))
                         j frac-end
                         float-p t)))))
           (when (and (< j n) (char-equal (char src j) #\e))
-            (let ((k (1+ j)) (esign 1))
+            (let ((k (1+ j)) (sign 1))
               (when (and (< k n) (find (char src k) "+-"))
-                (when (char= (char src k) #\-) (setf esign -1))
+                (when (char= (char src k) #\-) (setf sign -1))
                 (incf k))
               (let ((exp-end (%digit-run-end src k 10)))
                 (when exp-end
-                  (setf scale (+ scale (* esign (%digits-value src k exp-end 10)))
+                  (setf exponent (remove #\_ (subseq src k exp-end))
+                        esign sign
                         j exp-end
                         float-p t)))))
           (when float-p
             (return-from %scan-number
-              (values :float (%rational-to-double (* mantissa (expt 10 scale))) j)))))
+              (values :float (%decimal-to-double digits point-shift exponent esign) j)))))
       ;; integer: 0b… 0o… 0x… [1-9](_?\d)* 0(_?0)*
       (when (and (char= (char src p) #\0) (< (1+ p) n))
         (let ((radix (case (char-downcase (char src (1+ p))) (#\b 2) (#\o 8) (#\x 16))))
@@ -183,7 +189,13 @@ CONSUMED-NEWLINE-P), or NIL."
                   do (incf end 2))
             (loop while (and (< end n) (char= (char src end) #\0)) do (incf end))
             (values :integer 0 end))
-          (values :integer (%digits-value src p int-end 10) int-end)))))
+          (let ((count (- int-end p (count #\_ src :start p :end int-end))))
+            (if (> count +max-str-digits+)
+                (values :error
+                        (format nil "Exceeds the limit (~D digits) for integer string conversion: value has ~D digits"
+                                +max-str-digits+ count)
+                        int-end)
+                (values :integer (%digits-value src p int-end 10) int-end)))))))
 
 (defun %decode-string (s)
   "Python's unicode-escape decoding of a Jinja string literal's body."
@@ -284,6 +296,7 @@ CONSUMED-NEWLINE-P), or NIL."
                      (cond
                        ((digit-char-p c)
                         (multiple-value-bind (kind value end) (%scan-number src p)
+                          (when (eq kind :error) (fail value p))
                           (emit kind value p)
                           (setf p end)))
                        ((or (alpha-char-p c) (char= c #\_))

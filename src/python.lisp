@@ -133,40 +133,43 @@ Anything else: TypeError."
 ;;; ---- Equality and ordering ----
 
 (defun %py-eq (a b)
-  "Python's ==."
-  (let ((na (%number-value a)) (nb (%number-value b)))
-    (cond ((and na nb (or (realp a) (realp b) (and (%bool-p a) (%bool-p b))))
-           (= na nb))
-          ((and (stringp a) (stringp b)) (string= a b))
-          ((or (stringp a) (stringp b)) nil)
-          ((and (%sequence-p a) (%sequence-p b))
-           (and (eq (%tuple-p a) (%tuple-p b))
-                (let ((a (%seq a)) (b (%seq b)))
-                  (and (= (length a) (length b))
-                       (every #'%py-eq (coerce a 'list) (coerce b 'list))))))
-          ((and (%mapping-p a) (%mapping-p b))
-           (let ((ea (%mapping-entries a)) (eb (%mapping-entries b)))
-             (and (= (length ea) (length eb))
-                  (every (lambda (e)
-                           (let ((other (assoc (car e) eb :test #'%py-eq)))
-                             (and other (%py-eq (cdr e) (cdr other)))))
-                         ea))))
-          ((and (%undefined-p a) (%undefined-p b)) t)
-          (t (eql a b)))))
+  "Python's ==. A keyword (not :NULL) is the string of its downcased name, as
+a keyword key is (template-protocol's data model; #33)."
+  (let ((a (%key-string a)) (b (%key-string b)))
+    (let ((na (%number-value a)) (nb (%number-value b)))
+      (cond ((and na nb (or (realp a) (realp b) (and (%bool-p a) (%bool-p b))))
+             (= na nb))
+            ((and (stringp a) (stringp b)) (string= a b))
+            ((or (stringp a) (stringp b)) nil)
+            ((and (%sequence-p a) (%sequence-p b))
+             (and (eq (%tuple-p a) (%tuple-p b))
+                  (let ((a (%seq a)) (b (%seq b)))
+                    (and (= (length a) (length b))
+                         (every #'%py-eq (coerce a 'list) (coerce b 'list))))))
+            ((and (%mapping-p a) (%mapping-p b))
+             (let ((ea (%mapping-entries a)) (eb (%mapping-entries b)))
+               (and (= (length ea) (length eb))
+                    (every (lambda (e)
+                             (let ((other (assoc (car e) eb :test #'%py-eq)))
+                               (and other (%py-eq (cdr e) (cdr other)))))
+                           ea))))
+            ((and (%undefined-p a) (%undefined-p b)) t)
+            (t (eql a b))))))
 
 (defun %py-lt (a b)
-  "Python's <. Uncomparable values: TypeError."
-  (let ((na (%number-value a)) (nb (%number-value b)))
-    (cond ((and na nb) (< na nb))
-          ((and (stringp a) (stringp b)) (and (string< a b) t))
-          ((and (%sequence-p a) (%sequence-p b))
-           (let ((a (%seq a)) (b (%seq b)))
-             (loop for x in (coerce a 'list)
-                   for y in (coerce b 'list)
-                   unless (%py-eq x y) do (return (%py-lt x y))
-                   finally (return (< (length a) (length b))))))
-          (t (%python-error "'<' not supported between instances of '~A' and '~A'"
-                            (%py-type-name a) (%py-type-name b))))))
+  "Python's <. Uncomparable values: TypeError. Keywords as in %PY-EQ."
+  (let ((a (%key-string a)) (b (%key-string b)))
+    (let ((na (%number-value a)) (nb (%number-value b)))
+      (cond ((and na nb) (< na nb))
+            ((and (stringp a) (stringp b)) (and (string< a b) t))
+            ((and (%sequence-p a) (%sequence-p b))
+             (let ((a (%seq a)) (b (%seq b)))
+               (loop for x in (coerce a 'list)
+                     for y in (coerce b 'list)
+                     unless (%py-eq x y) do (return (%py-lt x y))
+                     finally (return (< (length a) (length b))))))
+            (t (%python-error "'<' not supported between instances of '~A' and '~A'"
+                              (%py-type-name a) (%py-type-name b)))))))
 
 (defun %py-in (item container)
   "Python's ITEM in CONTAINER."
@@ -292,6 +295,21 @@ for finite floats (float.__repr__), nan / inf / -inf otherwise."
                    (t (format stream "\\U~(~8,'0x~)" code))))
     (write-char quote stream)))
 
+(defvar *repr-open* '()
+  "The containers %WRITE-PY is writing, innermost first: one met again is
+written as Python's reprlib marks it (#32).")
+
+(defparameter +max-repr-depth+ 1000
+  "Python's recursion limit: containers nested deeper are not written
+(RecursionError), so no hostile value exhausts the control stack.")
+
+(defun %call-in-container (x thunk)
+  "Run THUNK with X open; deeper than +MAX-REPR-DEPTH+: RecursionError."
+  (when (>= (length *repr-open*) +max-repr-depth+)
+    (%python-error "maximum recursion depth exceeded while getting the repr of an object"))
+  (let ((*repr-open* (cons x *repr-open*)))
+    (funcall thunk)))
+
 (defun %write-py (x stream repr-p)
   "Write Python's str(X) (REPR-P NIL) or repr(X) to STREAM."
   (cond ((stringp x) (if repr-p (%write-string-repr x stream) (write-string x stream)))
@@ -304,18 +322,27 @@ for finite floats (float.__repr__), nan / inf / -inf otherwise."
         ((characterp x) (%write-py (string x) stream repr-p))
         ((%sequence-p x)
          (let ((tuple-p (%tuple-p x)) (first t))
-           (write-char (if tuple-p #\( #\[) stream)
-           (map nil (lambda (item)
-                      (unless first (write-string ", " stream))
-                      (setf first nil)
-                      (%write-py item stream t))
-                (%seq x))
-           (when (and tuple-p (= (length (%seq x)) 1)) (write-char #\, stream))
-           (write-char (if tuple-p #\) #\]) stream)))
-        ((%mapping-p x) (%write-dict-repr (%mapping-entries x) stream))
+           (if (member x *repr-open* :test #'eq)
+               (write-string (if tuple-p "(...)" "[...]") stream)
+               (%call-in-container
+                x (lambda ()
+                    (write-char (if tuple-p #\( #\[) stream)
+                    (map nil (lambda (item)
+                               (unless first (write-string ", " stream))
+                               (setf first nil)
+                               (%write-py item stream t))
+                         (%seq x))
+                    (when (and tuple-p (= (length (%seq x)) 1)) (write-char #\, stream))
+                    (write-char (if tuple-p #\) #\]) stream))))))
+        ((%mapping-p x)
+         (if (member x *repr-open* :test #'eq)
+             (write-string "{...}" stream)
+             (%call-in-container x (lambda () (%write-dict-repr (%mapping-entries x) stream)))))
         ((template-protocol:template-namespace-p x)
          (write-string "<Namespace " stream)
-         (%write-dict-repr (%mapping-entries x) stream)
+         (if (member x *repr-open* :test #'eq)
+             (write-string "{...}" stream)
+             (%call-in-container x (lambda () (%write-dict-repr (%mapping-entries x) stream))))
          (write-string ">" stream))
         ((typep x 'template-protocol:template-module)
          ;; str() of a module is its body's output (Jinja's TemplateModule).
@@ -355,62 +382,222 @@ own value (a safe markup value) to hand over as is?"
       (%undefined-p x) (%none-p x) (%sequence-p x) (%mapping-p x)
       (template-protocol:template-namespace-p x)))
 
-(defun %py-format-conversion (emitter value conversion index)
-  "One %(key)C conversion of VALUE into EMITTER at :text."
-  (case conversion
-    (#\s (template-protocol:emit-value
-          emitter (if (%python-value-p value) (%py-str value) value) :text))
-    (#\r (template-protocol:emit-value emitter (%py-repr value) :text))
-    ((#\d #\i #\u)
-     (let ((n (%number-value value)))
-       (if n
-           (template-protocol:emit-value emitter (format nil "~D" (truncate n)) :text)
-           (template-protocol:emit-value
-            emitter
-            (%python-error "%~C format: a real number is required, not ~A"
-                           conversion (%py-type-name value))
-            :text))))
-    (t (%python-error "unsupported format character '~C' (0x~(~X~)) at index ~D"
-                      conversion (char-code conversion) index))))
+(defun %pad (s width left)
+  "S padded with spaces to WIDTH, on the right when LEFT."
+  (if (and width (< (length s) width))
+      (let ((fill (make-string (- width (length s)) :initial-element #\Space)))
+        (if left (concatenate 'string s fill) (concatenate 'string fill s)))
+      s))
 
-(defun %py-format-into (emitter string lookup)
-  "Python's STRING % MAPPING written to EMITTER: literal runs through
-EMIT-TEXT, each conversion's value through EMIT-VALUE at :text. LOOKUP maps a
-key to (values VALUE FOUND-P). Conversions: %% and %(key)s / r / d / i / u;
-anything else is Python's TypeError / ValueError (%PYTHON-ERROR; USE-VALUE
-of a missing key supplies its value)."
-  (let ((end (length string)) (start 0))
-    (flet ((flush (to)
-             (when (< start to)
-               (template-protocol:emit-text emitter (subseq string start to)))))
+(defun %py-ascii (s)
+  "Python's ascii(): repr with every non-ASCII character escaped."
+  (with-output-to-string (out)
+    (loop for c across s
+          for code = (char-code c)
+          do (cond ((< code #x80) (write-char c out))
+                   ((< code #x100) (format out "\\x~(~2,'0x~)" code))
+                   ((< code #x10000) (format out "\\u~(~4,'0x~)" code))
+                   (t (format out "\\U~(~8,'0x~)" code))))))
+
+(defun %fixed-digits (r precision)
+  "The non-negative rational R as Python's %.PRECISIONf digits: rounded half to
+even on the exact value."
+  (let* ((n (round (* r (expt 10 precision))))
+         (s (format nil "~D" n)))
+    (if (zerop precision)
+        s
+        (let ((s (if (<= (length s) precision)
+                     (concatenate 'string
+                                  (make-string (- (1+ precision) (length s)) :initial-element #\0)
+                                  s)
+                     s)))
+          (concatenate 'string (subseq s 0 (- (length s) precision)) "."
+                       (subseq s (- (length s) precision)))))))
+
+(defun %exponent-digits (r precision)
+  "The positive rational R as Python's %.PRECISIONe: (values DIGITS EXPONENT),
+DIGITS the PRECISION + 1 significant digits rounded half to even."
+  (let ((k (floor (log (float r 1d0) 10))))
+    (loop while (> (expt 10 k) r) do (decf k))
+    (loop while (<= (expt 10 (1+ k)) r) do (incf k))
+    (let ((n (round (/ r (expt 10 (- k precision))))))
+      (when (>= n (expt 10 (1+ precision)))
+        (setf n (round n 10))
+        (incf k))
+      (values (format nil "~D" n) k))))
+
+(defun %py-format-float (x conversion precision alternate)
+  "The magnitude of the double X for %f %F %e %E %g %G, no sign."
+  (let ((special (%float-special x)))
+    (when special
+      (let ((s (string-left-trim "-" special)))
+        (return-from %py-format-float
+          (if (upper-case-p conversion) (string-upcase s) s)))))
+  (let* ((r (abs (rational x)))
+         (upper (upper-case-p conversion))
+         (p (or precision 6)))
+    (flet ((fixed (p)
+             (let ((s (%fixed-digits r p)))
+               (if (and alternate (zerop p)) (concatenate 'string s ".") s)))
+           (exponential (p)
+             (multiple-value-bind (digits k)
+                 (if (zerop r)
+                     (values (make-string (1+ p) :initial-element #\0) 0)
+                     (%exponent-digits r p))
+               (format nil "~A~:[~;.~]~A~:[e~;E~]~:[+~;-~]~2,'0D"
+                       (subseq digits 0 1) (or (plusp p) alternate) (subseq digits 1)
+                       upper (minusp k) (abs k))))
+           (strip (s)
+             (if (or alternate (not (find #\. s)))
+                 s
+                 (let* ((e (position-if (lambda (c) (char-equal c #\e)) s))
+                        (mantissa (string-right-trim "." (string-right-trim "0" (subseq s 0 (or e (length s)))))))
+                   (concatenate 'string mantissa (if e (subseq s e) ""))))))
+      (ecase (char-downcase conversion)
+        (#\f (fixed p))
+        (#\e (exponential p))
+        (#\g (let* ((p (if (zerop p) 1 p))
+                    (k (if (zerop r) 0 (nth-value 1 (%exponent-digits r (1- p))))))
+               (strip (if (and (<= -4 k) (< k p))
+                          (fixed (- p 1 k))
+                          (exponential (1- p))))))))))
+
+(defun %py-format-spec (value conversion flags width precision position)
+  "One printf-style conversion of VALUE (Python's str % args): a string, or
+for %s of an emitter's own value (a safe markup value) with no width or
+precision, the value itself. FLAGS a string of #0- + characters."
+  (let ((left (find #\- flags))
+        (alternate (find #\# flags)))
+    (flet ((signed (negative body prefix)
+             ;; sign, then prefix and digits; zero padding goes after the sign
+             (let* ((sign (cond (negative "-") ((find #\+ flags) "+") ((find #\Space flags) " ") (t "")))
+                    (s (concatenate 'string prefix body)))
+               (if (and width (find #\0 flags) (not left)
+                        (< (+ (length sign) (length s)) width))
+                   (concatenate 'string sign prefix
+                                (make-string (- width (length sign) (length s)) :initial-element #\0)
+                                body)
+                   (%pad (concatenate 'string sign s) width left))))
+           (number (what)
+             (or (%number-value value)
+                 (%python-error "%~C format: ~A is required, not ~A"
+                                conversion what (%py-type-name value)))))
+      (case conversion
+        (#\s (if (and (not (%python-value-p value)) (null width) (null precision))
+                 value
+                 (let ((s (%py-str value)))
+                   (%pad (if (and precision (< precision (length s))) (subseq s 0 precision) s)
+                         width left))))
+        ((#\r #\a) (let ((s (if (char= conversion #\r) (%py-repr value) (%py-ascii (%py-repr value)))))
+                     (%pad (if (and precision (< precision (length s))) (subseq s 0 precision) s)
+                           width left)))
+        ((#\d #\i #\u)
+         (let* ((n (truncate (number "a real number")))
+                (digits (format nil "~D" (abs n))))
+           (when (and precision (< (length digits) precision))
+             (setf digits (concatenate 'string
+                                       (make-string (- precision (length digits)) :initial-element #\0)
+                                       digits)))
+           (signed (minusp n) digits "")))
+        ((#\x #\X #\o)
+         (let ((n (number "an integer")))
+           (unless (integerp n)
+             (%python-error "%~C format: an integer is required, not ~A" conversion (%py-type-name value)))
+           (let ((digits (format nil (if (char= conversion #\o) "~O" "~X") (abs n))))
+             (signed (minusp n)
+                     (if (char= conversion #\x) (string-downcase digits) digits)
+                     (if alternate
+                         (case conversion (#\x "0x") (#\X "0X") (t "0o"))
+                         "")))))
+        ((#\f #\F #\e #\E #\g #\G)
+         (let ((x (float (number "a real number") 1d0)))
+           (signed (or (minusp x) (and (zerop x) (minusp (float-sign x))))
+                   (%py-format-float x conversion precision alternate) "")))
+        (#\c (let ((c (cond ((and (stringp value) (= (length value) 1)) value)
+                            ((and (integerp value) (<= 0 value #x10FFFF)) (string (code-char value)))
+                            ((integerp value) (%python-error "%c arg not in range(0x110000)"))
+                            (t (%python-error "%c requires an int or a unicode character, not ~A"
+                                              (%py-type-name value))))))
+               (%pad c width left)))
+        (t (%python-error "unsupported format character '~C' (0x~(~X~)) at index ~D"
+                          conversion (char-code conversion) position))))))
+
+(defun %py-format-into (emitter string lookup &optional (positional nil positional-p) mapping-p)
+  "Python's STRING % ARGS written to EMITTER: literal runs through EMIT-TEXT,
+each conversion's value through EMIT-VALUE at :text. LOOKUP maps a key to
+(values VALUE FOUND-P) (NIL: no mapping). POSITIONAL, when given, is the list
+of positional arguments; MAPPING-P says it is the one mapping argument (no
+'not all arguments converted' check). Conversions: %% and %[(key)][flags]
+[width][.precision]C, C one of s r a d i u o x X e E f F g G c, width and
+precision a number or * (%PY-FORMAT-SPEC; both count against :value-size).
+Errors are Python's TypeError / ValueError (%PYTHON-ERROR; USE-VALUE of a
+missing key supplies its value)."
+  (let ((end (length string)) (start 0) (args positional))
+    (labels ((flush (to)
+               (when (< start to)
+                 (template-protocol:emit-text emitter (subseq string start to))))
+             (fail (control &rest arguments)
+               (apply #'%python-error control arguments)
+               (return-from %py-format-into))
+             (next-arg ()
+               (if args (pop args) (fail "not enough arguments for format string")))
+             (star ()
+               (let ((n (next-arg)))
+                 (if (integerp n) n (fail "* wants int"))))
+             (size (n)
+               (template-protocol:check-template-limit :value-size n)
+               n))
       (loop
         (let ((p (position #\% string :start start)))
           (unless p
             (flush end)
             (return))
           (flush p)
-          (when (>= (1+ p) end)
-            (%python-error "incomplete format")
-            (return))
-          (let ((c (char string (1+ p))))
-            (cond ((char= c #\%)
-                   (template-protocol:emit-text emitter "%")
-                   (setf start (+ p 2)))
-                  ((char= c #\()
-                   (let ((close (position #\) string :start (+ p 2))))
-                     (when (or (null close) (>= (1+ close) end))
-                       (%python-error "incomplete format~:[ key~;~]" close)
-                       (return))
-                     (let ((key (subseq string (+ p 2) close)))
-                       (multiple-value-bind (value found) (funcall lookup key)
-                         (%py-format-conversion
-                          emitter
-                          (if found value (%python-error "KeyError: '~A'" key))
-                          (char string (1+ close)) (1+ close))))
-                     (setf start (+ close 2))))
-                  (t
-                   (%python-error "not enough arguments for format string")
-                   (return)))))))))
+          (let ((i (1+ p)) (key nil) (flags "") (width nil) (precision nil))
+            (flet ((at () (if (< i end) (char string i) (fail "incomplete format")))
+                   (number-at ()
+                     (let ((e (or (position-if-not #'digit-char-p string :start i) end)))
+                       (when (> (- e i) 18) (fail "width too big"))
+                       (prog1 (if (= e i) 0 (parse-integer string :start i :end e))
+                         (setf i e)))))
+              (cond
+                ((char= (at) #\%)
+                 (template-protocol:emit-text emitter "%")
+                 (setf start (+ p 2)))
+                (t
+                 (when (char= (at) #\()
+                   (let ((close (position #\) string :start (1+ i))))
+                     (unless close (fail "incomplete format key"))
+                     (setf key (subseq string (1+ i) close) i (1+ close))))
+                 (loop while (find (at) "#0- +")
+                       do (setf flags (concatenate 'string flags (string (at))))
+                          (incf i))
+                 (cond ((char= (at) #\*)
+                        (setf width (star))
+                        (incf i)
+                        (when (minusp width)
+                          (setf flags (concatenate 'string flags "-") width (- width))))
+                       ((digit-char-p (at)) (setf width (number-at))))
+                 (when (char= (at) #\.)
+                   (incf i)
+                   (if (char= (at) #\*)
+                       (progn (setf precision (max 0 (star))) (incf i))
+                       (setf precision (number-at))))
+                 (loop while (find (at) "hlL") do (incf i))
+                 (let* ((conversion (at))
+                        (value (cond (key
+                                      (unless lookup (fail "format requires a mapping"))
+                                      (multiple-value-bind (value found) (funcall lookup key)
+                                        (if found value (%python-error "KeyError: '~A'" key))))
+                                     (positional-p (next-arg))
+                                     (t (fail "not enough arguments for format string")))))
+                   (when width (size width))
+                   (when precision (size precision))
+                   (template-protocol:emit-value
+                    emitter (%py-format-spec value conversion flags width precision i) :text))
+                 (setf start (1+ i))))))))
+      (when (and positional-p (not mapping-p) args)
+        (fail "not all arguments converted during string formatting")))))
 
 ;;; ---- Number parsing (Python's int() and float() of a string) ----
 
@@ -427,6 +614,12 @@ underscores between them, or NIL when no digit is there."
 
 (defun %digits-value (s start end radix)
   (parse-integer (remove #\_ (subseq s start end)) :radix radix))
+
+(defun %over-integer-digits-p (count)
+  "Is COUNT digits over the render's :integer-digits limit? A question, not a
+limit hit: Python's int() raises ValueError there and the caller goes on."
+  (handler-case (progn (template-protocol:check-template-limit :integer-digits count) nil)
+    (template-protocol:template-limit-exceeded () t)))
 
 (defun %parse-py-int (string base)
   "Python's int(STRING, BASE), or NIL when it would raise ValueError."
@@ -446,7 +639,13 @@ underscores between them, or NIL when no digit is there."
       (unless (and (integerp radix) (<= 2 radix 36)) (return-from %parse-py-int nil))
       (when (and (< i n) (char= (char s i) #\_) (/= radix base)) (incf i))
       (let ((end (%digit-run-end s i radix)))
-        (and end (= end n) (* sign (%digits-value s i end radix)))))))
+        (and end (= end n)
+             ;; Python's int_max_str_digits (#30): more digits than the render's
+             ;; :integer-digits is Python's ValueError, found before the quadratic
+             ;; parse; Jinja's int filter then falls back to float().
+             (not (and (not (member radix '(2 4 8 16 32)))
+                       (%over-integer-digits-p (- end i (count #\_ s :start i :end end)))))
+             (* sign (%digits-value s i end radix)))))))
 
 (defun %parse-py-float (string)
   "Python's float(STRING) as a double-float, or NIL (ValueError)."
@@ -462,31 +661,31 @@ underscores between them, or NIL when no digit is there."
             ((string= rest "nan") nil)
             (t
              (let* ((int-end (%digit-run-end s i 10))
-                    (mantissa 0) (scale 0) (j (or int-end i)) (any (and int-end t)))
-               (when int-end (setf mantissa (%digits-value s i int-end 10)))
+                    (digits (if int-end (remove #\_ (subseq s i int-end)) ""))
+                    (point-shift 0) (j (or int-end i)) (any (and int-end t)))
                (when (and (< j n) (char= (char s j) #\.))
                  (incf j)
                  (let ((frac-end (%digit-run-end s j 10)))
                    (when frac-end
-                     (let ((digits (remove #\_ (subseq s j frac-end))))
-                       (setf mantissa (+ (* mantissa (expt 10 (length digits)))
-                                         (parse-integer digits))
-                             scale (- (length digits))
+                     (let ((frac (remove #\_ (subseq s j frac-end))))
+                       (setf digits (concatenate 'string digits frac)
+                             point-shift (- (length frac))
                              any t
                              j frac-end)))))
                (when any
-                 (when (and (< j n) (char-equal (char s j) #\e))
-                   (let ((k (1+ j)) (esign 1))
-                     (when (and (< k n) (find (char s k) "+-"))
-                       (when (char= (char s k) #\-) (setf esign -1))
-                       (incf k))
-                     (let ((exp-end (%digit-run-end s k 10)))
-                       (if exp-end
-                           (setf scale (+ scale (* esign (%digits-value s k exp-end 10)))
-                                 j exp-end)
-                           (return-from %parse-py-float nil)))))
-                 (when (= j n)
-                   (%rational-to-double (* sign mantissa (expt 10 scale)))))))))))
+                 (let ((exponent "") (esign 1))
+                   (when (and (< j n) (char-equal (char s j) #\e))
+                     (let ((k (1+ j)))
+                       (when (and (< k n) (find (char s k) "+-"))
+                         (when (char= (char s k) #\-) (setf esign -1))
+                         (incf k))
+                       (let ((exp-end (%digit-run-end s k 10)))
+                         (if exp-end
+                             (setf exponent (remove #\_ (subseq s k exp-end))
+                                   j exp-end)
+                             (return-from %parse-py-float nil)))))
+                   (when (= j n)
+                     (* sign (%decimal-to-double digits point-shift exponent esign)))))))))))
 
 (defun %rational-to-double (r)
   "R (a rational) as the correctly rounded double-float; out of range: ±inf
@@ -498,3 +697,32 @@ underscores between them, or NIL when no digit is there."
           #+sbcl sb-ext:double-float-negative-infinity #-sbcl most-negative-double-float))
     (error ()
       (if (> (abs r) 1) (if (plusp r) most-positive-double-float most-negative-double-float) 0d0))))
+
+(defun %decimal-to-double (digits point-shift exponent-digits exponent-sign)
+  "The double nearest DIGITS × 10^(POINT-SHIFT + EXPONENT-SIGN × EXPONENT-DIGITS),
+DIGITS and EXPONENT-DIGITS strings of decimal digits (no underscores;
+EXPONENT-DIGITS may be empty). Cost bounded by a constant, whatever the
+lengths (#29): out of the double range is ±inf / 0.0 at once, and digits past
+the 800th only decide rounding (a sticky digit)."
+  (let* ((start (or (position #\0 digits :test-not #'char=) (length digits)))
+         (end (1+ (or (position #\0 digits :test-not #'char= :from-end t) (1- start))))
+         (k (- end start)))
+    (when (zerop k)
+      (return-from %decimal-to-double 0d0))
+    (let* ((e-start (or (position #\0 exponent-digits :test-not #'char=)
+                        (length exponent-digits)))
+           (e-length (- (length exponent-digits) e-start)))
+      (when (> e-length 15)
+        (return-from %decimal-to-double
+          (if (plusp exponent-sign) (%rational-to-double (expt 10 400)) 0d0)))
+      (let* ((exponent (if (zerop e-length) 0 (parse-integer exponent-digits :start e-start)))
+             (scale (+ point-shift (- (length digits) end) (* exponent-sign exponent)))
+             (magnitude (+ k scale)))
+        (cond ((> magnitude 310) (%rational-to-double (expt 10 400)))
+              ((< magnitude -330) 0d0)
+              ((> k 800)
+               (%rational-to-double
+                (* (1+ (* 10 (parse-integer digits :start start :end (+ start 800))))
+                   (expt 10 (+ scale (- k 800) -1)))))
+              (t (%rational-to-double
+                  (* (parse-integer digits :start start :end end) (expt 10 scale)))))))))

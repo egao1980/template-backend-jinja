@@ -307,3 +307,27 @@ b	c\\d")
  :template "{% for v in [0, 1, '', 'a', [], [0], none, true] %}{{ 'T' if v else 'F' }}{% endfor %}"
  :context (:dict)
  :expected "FTFTFTFT")
+
+(:case "literal-float-out-of-range"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ 1e400 }} {{ 1e-400 }} {{ 1e308 }} {{ 5e-324 }} {{ 0e999 }} {{ 1.5e3 }}"
+ :context (:dict)
+ :expected "inf 0.0 1e+308 5e-324 0.0 1500.0")
+
+(:case "namespace-holds-itself"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set ns = namespace() %}{% set ns.x = ns %}{{ ns }}"
+ :context (:dict)
+ :expected "<Namespace {'x': <Namespace {...}>}>")
+
+(:case "namespace-holds-itself-in-list"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{% set ns = namespace(a=1) %}{% set ns.l = [ns, {'k': ns}] %}{{ ns }}"
+ :context (:dict)
+ :expected "<Namespace {'a': 1, 'l': [<Namespace {...}>, {'k': <Namespace {...}>}]}>")
+
+(:case "percent-tuple"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ '%s-%s' % (1, 2) }} {{ '%05.1f|%-3d|%x' % (2.25, 7, 255) }} {{ '%r' % ('a',) }}"
+ :context (:dict)
+ :expected "1-2 002.2|7  |ff 'a'")

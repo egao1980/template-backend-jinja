@@ -301,3 +301,69 @@ b' | indent(first=true, width='> ') }}"
  :template "{{ 1 + [1, 2] | length }} {{ -3 | abs }} {{ not '' | length }}"
  :context (:dict)
  :expected "3 3 True")
+
+(:case "float-int-exponents"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ '1e400' | float }} {{ '-1e400' | float }} {{ '1e-400' | float }} {{ '1e-400' | int }} {{ ('9' * 400) | float }} {{ ('0.' ~ '0' * 400 ~ '1e400') | float }} {{ '-0.0' | float }} {{ '1_000.5' | float }}"
+ :context (:dict)
+ :expected "inf -inf 0.0 0 inf 0.1 -0.0 1000.5")
+
+(:case "int-digits"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ ('9' * 5000) | int }} {{ ('9' * 4300) | int | string | length }}"
+ :context (:dict)
+ :expected "0 4300")
+
+(:case "round-extremes"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ 1.5 | round(400) }} {{ 1.5 | round(-400) }} {{ -1.5 | round(-400) }} {{ 1 | round(-400) }} {{ 15 | round(-1) }} {{ 5 | round(-1) }} {{ 2.675 | round(2) }} {{ 1e300 | round(-308) }} {{ 42 | round }} {{ 1.5 | round(308, 'ceil') }} {{ 1.5 | round(-323, 'ceil') }} {{ 15 | round(-1, 'ceil') }}"
+ :context (:dict)
+ :expected "1.5 0.0 -0.0 0 20 0 2.67 0.0 42 1.5 inf 20.0")
+
+(:case "unique-mixed"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ [1, 1.0, true, 'a', 'A', none, (1, 2), (1, 2), 2] | unique | list }} {{ ['a', 'A'] | unique(case_sensitive=true) | list }}"
+ :context (:dict)
+ :expected "[1, 'a', None, (1, 2), 2] ['a', 'A']")
+
+(:case "unique-unhashable"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ [[1], [1]] | unique | list }}"
+ :context (:dict)
+ :error "cannot use 'list' as a set element (unhashable type: 'list')")
+
+(:case "format-positional"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ '%s' | format('a') }} {{ '%s-%s' | format(1, 2) }} {{ '%%|%s' | format(true) }} {{ '%d %i %u' | format(3.9, true, -2.5) }} {{ '%s' | format([1, 'a']) }}"
+ :context (:dict)
+ :expected "a 1-2 %|True 3 1 -2 [1, 'a']")
+
+(:case "format-keywords"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ '%(a)s+%(b)r' | format(a=1, b='x') }} {{ '%s %(a)s' | format(a=1) }}"
+ :context (:dict)
+ :expected "1+'x' {'a': 1} 1")
+
+(:case "format-flags-width-precision"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ '%5.2f|%-6d|%06.1f|%+d|% d' | format(3.14159, 42, 2.5, 7, 7) }} {{ '%.3s|%10s|%-10s|' | format('abcdef', 'r', 'l') }} {{ '%*d|%-*d|%.*f' | format(5, 1, 4, 2, 2, 3.14159) }} {{ '%5s|%-5s|' | format(none, true) }}"
+ :context (:dict)
+ :expected " 3.14|42    |0002.5|+7| 7 abc|         r|l         |     1|2   |3.14  None|True |")
+
+(:case "format-integers-chars"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ '%x %X %o %#x %#o %c %c' | format(255, 255, 8, 255, 8, 65, 'z') }} {{ '%r %a' | format('é', 'é') }}"
+ :context (:dict)
+ :expected "ff FF 10 0xff 0o10 A z 'é' '\\xe9'")
+
+(:case "format-floats"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ '%e %E %g %G %g %g' | format(12345.678, 0.000123, 12345.678, 1e-10, 100000, 1000000) }} {{ '%.0f %.1f %f' | format(2.5, 0.25, 1e20) }} {{ '%g %g %g %#g' | format(0.0001, 0.00001, 123456789, 1.5) }} {{ '%.2e' | format(0) }} {{ '%f' | format(-0.0) }}"
+ :context (:dict)
+ :expected "1.234568e+04 1.230000E-04 12345.7 1E-10 100000 1e+06 2 0.2 100000000000000000000.000000 0.0001 1e-05 1.23457e+08 1.50000 0.00e+00 -0.000000")
+
+(:case "format-hf-chat"
+ :syntax :hf-chat
+ :template "{{ '%s: %d' | format('n', 3) }}"
+ :context (:dict)
+ :expected "n: 3")
