@@ -367,3 +367,15 @@ b' | indent(first=true, width='> ') }}"
  :template "{{ '%s: %d' | format('n', 3) }}"
  :context (:dict)
  :expected "n: 3")
+
+(:case "center"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "[{{ 'ab' | center(7) }}][{{ 'ab' | center(5) }}][{{ 'abc' | center(6) }}][{{ 'abc' | center(2) }}][{{ 'abc' | center | length }}][{{ '' | center(3) }}][{{ x | center(4) }}]"
+ :context (:dict ("x" "q"))
+ :expected "[   ab  ][  ab ][ abc  ][abc][80][   ][ q  ]")
+
+(:case "center-keyword"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "[{{ 'a' | center(width=4) }}][{{ 'abcd' | center(9) }}]"
+ :context (:dict)
+ :expected "[ a  ][   abcd  ]")

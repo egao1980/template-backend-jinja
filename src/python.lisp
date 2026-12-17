@@ -113,22 +113,37 @@ namespace) in its own order, keyword keys as strings."
 
 ;;; ---- Iteration and length ----
 
+(defun %protocol-answer (thunk control &rest args)
+  "THUNK's value: a template-protocol data GF asked about a value Python's
+rules do not cover. Its default methods refuse such a value with
+TEMPLATE-RENDER-ERROR; that is Python's TypeError, CONTROL and ARGS."
+  (handler-case (funcall thunk)
+    (template-protocol:template-render-error ()
+      (apply #'%python-error control args))))
+
 (defun %py-items (x &optional (what "object"))
   "The items Python's iter(X) yields, as a list: characters of a string (as
 strings), elements of a sequence, keys of a mapping; nothing for undefined.
-Anything else: TypeError."
+Anything else: its TEMPLATE-ITEMS (#37: a backend value, such as an
+emitter's safe markup, iterates through its own method), or when it has
+none, TypeError."
   (cond ((stringp x) (map 'list #'string x))
         ((%sequence-p x) (coerce (%seq x) 'list))
         ((%mapping-p x) (mapcar #'car (%mapping-entries x)))
         ((%undefined-p x) '())
-        (t (%python-error "'~A' ~A is not iterable" (%py-type-name x) what))))
+        (t (coerce (%protocol-answer (lambda () (template-protocol:template-items x))
+                                     "'~A' ~A is not iterable" (%py-type-name x) what)
+                   'list))))
 
 (defun %py-len (x)
+  "Python's len(X). Values outside the Python data model: their
+TEMPLATE-LENGTH (#37), or TypeError when they have none."
   (cond ((stringp x) (length x))
         ((%sequence-p x) (length (%seq x)))
         ((%mapping-p x) (length (%mapping-entries x)))
         ((%undefined-p x) 0)
-        (t (%python-error "object of type '~A' has no len()" (%py-type-name x)))))
+        (t (%protocol-answer (lambda () (template-protocol:template-length x))
+                             "object of type '~A' has no len()" (%py-type-name x)))))
 
 ;;; ---- Equality and ordering ----
 

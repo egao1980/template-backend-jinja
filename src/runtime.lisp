@@ -258,6 +258,21 @@ and values."
 (defpy %f-capitalize "capitalize" (s)
   (%py-capitalize (jinja-string s)))
 
+(defpy %f-center "center" (value (width 80))
+  ;; #37: Jinja's do_center, str.center(width): the odd space goes left when
+  ;; both the margin and WIDTH are odd (CPython's rule).
+  (let* ((s (if (or (stringp value) (not (%python-value-p value)))
+                (jinja-string value)
+                (%python-error "'~A' object has no attribute 'center'" (%py-type-name value))))
+         (width (%check-integer width "width"))
+         (margin (- width (length s))))
+    (if (<= margin 0)
+        s
+        (let ((left (+ (floor margin 2) (logand margin width 1))))
+          (%check-size width)
+          (concatenate 'string (make-string left :initial-element #\Space) s
+                       (make-string (- margin left) :initial-element #\Space))))))
+
 (defpy %f-length "length" (obj)
   (%py-len obj))
 

@@ -59,6 +59,7 @@
 (defparameter +filters+
   '(("abs" "abs(x)")
     ("capitalize" "capitalize(s)")
+    ("center" "center(value, width=80)")
     ("count" "count(x): length")
     ("d" "d(value, default_value='', boolean=False): default")
     ("default" "default(value, default_value='', boolean=False)")
@@ -155,7 +156,7 @@
 
 (defparameter +entry-functions+
   '((:filter
-     ("abs" . %f-abs) ("capitalize" . %f-capitalize) ("count" . %f-length)
+     ("abs" . %f-abs) ("capitalize" . %f-capitalize) ("center" . %f-center) ("count" . %f-length)
      ("d" . %f-default) ("default" . %f-default) ("dictsort" . %f-dictsort)
      ("first" . %f-first) ("float" . %f-float) ("format" . %f-format) ("indent" . %f-indent) ("int" . %f-int)
      ("items" . %f-items) ("join" . %f-join) ("last" . %f-last) ("length" . %f-length)
