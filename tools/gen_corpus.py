@@ -406,6 +406,9 @@ group("filters")([
     ("format-integers-chars", "{{ '%x %X %o %#x %#o %c %c' | format(255, 255, 8, 255, 8, 65, 'z') }} {{ '%r %a' | format('\u00e9', '\u00e9') }}", {}, {}),
     ("format-floats", "{{ '%e %E %g %G %g %g' | format(12345.678, 0.000123, 12345.678, 1e-10, 100000, 1000000) }} {{ '%.0f %.1f %f' | format(2.5, 0.25, 1e20) }} {{ '%g %g %g %#g' | format(0.0001, 0.00001, 123456789, 1.5) }} {{ '%.2e' | format(0) }} {{ '%f' | format(-0.0) }}", {}, {}),
     ("format-hf-chat", "{{ '%s: %d' | format('n', 3) }}", {}, {"syntax": "hf-chat"}),
+    # template-backend-jinja#37
+    ("center", "[{{ 'ab' | center(7) }}][{{ 'ab' | center(5) }}][{{ 'abc' | center(6) }}][{{ 'abc' | center(2) }}][{{ 'abc' | center | length }}][{{ '' | center(3) }}][{{ x | center(4) }}]", {"x": "q"}, {}),
+    ("center-keyword", "[{{ 'a' | center(width=4) }}][{{ 'abcd' | center(9) }}]", {}, {}),
 ])
 
 group("tests")([

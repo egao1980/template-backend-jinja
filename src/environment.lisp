@@ -49,6 +49,9 @@
 ;;;                              sequence built by "*", "+", "~", join,
 ;;;                              str.join, indent, replace, sum, tojson's
 ;;;                              indent (checked before building it)
+;;;   :total-value-size 64000000 0.11.0 (#31, template-protocol 0.12.0):
+;;;                              the sum of every :value-size count of one
+;;;                              render (map over many values)
 ;;;   :integer-digits 4300       digits of an integer built by "*" or "**"
 ;;;   :include-depth 64          nesting of include and extends (0.3.0; a
 ;;;                              template including itself stops here, not
@@ -81,7 +84,8 @@
 
 (defvar *default-limits*
   '(:loop-iterations 100000 :recursion 64 :output-size 16000000
-    :value-size 16000000 :integer-digits 4300 :include-depth 64)
+    :value-size 16000000 :total-value-size 64000000 :integer-digits 4300
+    :include-depth 64)
   "The limits of an untrusted Jinja or :hf-chat environment (file header).")
 
 (defun %check-limits (profile limits)
