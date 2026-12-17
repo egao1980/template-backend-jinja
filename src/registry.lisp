@@ -7,11 +7,14 @@
 ;;;
 ;;; Semantics are Jinja 3.1.6's builtins with Python's value rules
 ;;; (values.lisp). Calling convention (template-protocol registries.lisp):
-;;; positional arguments, then keyword arguments as keywords named by
-;;; STRING-UPCASE of the Jinja name, e.g. tojson(indent=2) → :INDENT 2. Every
-;;; keyword a signature below names exists in the KEYWORD package once this
-;;; system is loaded (+KEYWORD-ARGUMENTS+). A Python TypeError (bad or
-;;; unknown argument, wrong type) is a TEMPLATE-RENDER-ERROR.
+;;; every entry is registered :REST-KEYWORDS T (0.10.0, #33), so it is called
+;;; with the positional arguments, then :REST-KEYWORDS and one table of the
+;;; keyword arguments by their Jinja names, e.g. tojson(indent=2) → (x
+;;; :REST-KEYWORDS {"indent": 2}). A keyword in the data is then a plain
+;;; positional value. DEFPY binds the names case-sensitively, as Python does.
+;;; Lisp callers may still pass keywords (:INDENT 2), the names in
+;;; +KEYWORD-ARGUMENTS+. A Python TypeError (bad or unknown argument, wrong
+;;; type) is a TEMPLATE-RENDER-ERROR.
 ;;;
 ;;; RUNTIMES (template-protocol 0.2.1 per-environment registries). The
 ;;; global registry holds Jinja's builtins, the ones both runtimes share
@@ -62,6 +65,7 @@
     ("dictsort" "dictsort(value, case_sensitive=False, by='key', reverse=False)")
     ("first" "first(seq)")
     ("float" "float(value, default=0.0)")
+    ("format" "format(value, *args, **kwargs): value % (kwargs or args)")
     ("indent" "indent(s, width=4, first=False, blank=False)")
     ("int" "int(value, default=0, base=10)")
     ("items" "items(value): dict items as (key, value) pairs")
@@ -153,7 +157,7 @@
   '((:filter
      ("abs" . %f-abs) ("capitalize" . %f-capitalize) ("count" . %f-length)
      ("d" . %f-default) ("default" . %f-default) ("dictsort" . %f-dictsort)
-     ("first" . %f-first) ("float" . %f-float) ("indent" . %f-indent) ("int" . %f-int)
+     ("first" . %f-first) ("float" . %f-float) ("format" . %f-format) ("indent" . %f-indent) ("int" . %f-int)
      ("items" . %f-items) ("join" . %f-join) ("last" . %f-last) ("length" . %f-length)
      ("list" . %f-list) ("lower" . %f-lower) ("map" . %f-map) ("max" . %f-max)
      ("min" . %f-min) ("reject" . %f-reject) ("rejectattr" . %f-rejectattr)
@@ -200,21 +204,22 @@
 
 (dolist (f +filters+)
   (template-protocol:register-template-filter (first f) (%entry-function :filter (first f))
-                                              :safe t))
+                                              :safe t :rest-keywords t))
 (dolist (test +tests+)
   (template-protocol:register-template-test (first test) (%entry-function :test (first test))
-                                            :safe t))
+                                            :safe t :rest-keywords t))
 (dolist (m +methods+)
   (template-protocol:register-template-method (first m) (second m)
                                               (%entry-function :method (second m))
-                                              :safe t))
+                                              :safe t :rest-keywords t))
 (dolist (g +globals+)
   (template-protocol:register-template-global (first g) (%entry-function :global (first g))
-                                              :safe t))
+                                              :safe t :rest-keywords t))
 
 (defun runtime-entries (runtime kind)
   "The entries of RUNTIME (:jinja or :hf-chat) of KIND (:filter or :global)
-as MAKE-TEMPLATE-ENVIRONMENT takes them: ((name function :safe t)...)."
+as MAKE-TEMPLATE-ENVIRONMENT takes them: ((name function :safe t
+:rest-keywords t)...)."
   (loop for (k name) in (ecase runtime
                           (:jinja +jinja-runtime+)
                           (:hf-chat +hf-chat-runtime+))
@@ -223,4 +228,4 @@ as MAKE-TEMPLATE-ENVIRONMENT takes them: ((name function :safe t)...)."
                         (fdefinition
                          (cddr (find-if (lambda (e) (and (eq (first e) k) (string= (second e) name)))
                                         (cdr (assoc runtime +runtime-functions+)))))
-                        :safe t)))
+                        :safe t :rest-keywords t)))
