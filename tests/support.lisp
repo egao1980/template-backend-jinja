@@ -139,7 +139,10 @@ an access into an undefined value (NAME the name it stands for),
     (tp:template-not-found (c)
       (list :not-found (tp:template-error-name c)))
     (tp:template-render-error (c)
-      (list :error (tp:template-error-message c)))
+      ;; A wrapped error (an operand type error) reads as its cause.
+      (list :error (or (tp:template-error-message c)
+                       (and (tp:template-error-cause c)
+                            (princ-to-string (tp:template-error-cause c))))))
     (error (c) (list :other (princ-to-string c)))))
 
 (defun same-outcome-p (outcome kind value)

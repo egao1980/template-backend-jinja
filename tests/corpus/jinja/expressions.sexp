@@ -331,3 +331,45 @@ b	c\\d")
  :template "{{ '%s-%s' % (1, 2) }} {{ '%05.1f|%-3d|%x' % (2.25, 7, 255) }} {{ '%r' % ('a',) }}"
  :context (:dict)
  :expected "1-2 002.2|7  |ff 'a'")
+
+(:case "bools-as-ints"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ true + 1 }} {{ 1 + false }} {{ true - 1 }} {{ true * 3 }} {{ 3 * true }} {{ true / 2 }} {{ true // 1 }} {{ true % 2 }} {{ 7 % true }} {{ true ** 2 }} {{ -true }} {{ -false }} {{ true + true }} {{ 1.5 + true }}"
+ :context (:dict)
+ :expected "2 1 0 3 3 0.5 1 1 0 1 -1 0 2 2.5")
+
+(:case "bools-compare"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ 1 == true }} {{ 0 == false }} {{ true == 1.0 }} {{ true != 1 }} {{ false < true }} {{ true < 2 }} {{ true >= 1 }} {{ 1 in [true] }} {{ true in [1] }} {{ false in (0,) }} {{ none == false }} {{ true == 'True' }}"
+ :context (:dict)
+ :expected "True True True False True True True True True True False False")
+
+(:case "bools-repeat"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ true * 'ab' }}|{{ 'ab' * false }}|{{ [1] * true }}|{{ false * [1] }}"
+ :context (:dict)
+ :expected "ab||[1]|[]")
+
+(:case "bools-from-context"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ t + 1 }} {{ f * 2 }} {{ t == 1 }} {{ 0 == f }}"
+ :context (:dict ("t" :true) ("f" :false))
+ :expected "2 0 True True")
+
+(:case "bool-plus-str"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ true + 'a' }}"
+ :context (:dict)
+ :error "unsupported operand type(s) for +: 'bool' and 'str'")
+
+(:case "percent-any"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ '%d items' % 3 }} {{ '%s' % none }} {{ '%s' % [1, 2] }} {{ '%d' % true }} {{ '%s' % false }} {{ '%5.1f' % 2.25 }} {{ '%s' % 'x' }} {{ '%r' % 'x' }} {{ '%x' % 255 }} {{ '100%%' % () }}"
+ :context (:dict)
+ :expected "3 items None [1, 2] 1 False   2.2 x 'x' ff 100%")
+
+(:case "percent-mapping"
+ :syntax (:trim-blocks nil :lstrip-blocks nil :keep-trailing-newline nil :loop-controls nil)
+ :template "{{ '%(a)s-%(b)d' % d }} {{ '%s' % {'k': 1} }} {{ '%(k)r' % {'k': 'v'} }}"
+ :context (:dict ("d" (:dict ("a" "x") ("b" 2))))
+ :expected "x-2 {'k': 1} 'v'")

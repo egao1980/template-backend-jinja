@@ -233,6 +233,14 @@ group("expressions")([
     ("namespace-holds-itself", "{% set ns = namespace() %}{% set ns.x = ns %}{{ ns }}", {}, {}),
     ("namespace-holds-itself-in-list", "{% set ns = namespace(a=1) %}{% set ns.l = [ns, {'k': ns}] %}{{ ns }}", {}, {}),
     ("percent-tuple", "{{ '%s-%s' % (1, 2) }} {{ '%05.1f|%-3d|%x' % (2.25, 7, 255) }} {{ '%r' % ('a',) }}", {}, {}),
+    # Python operator rules on plain data (#35; template-protocol#50)
+    ("bools-as-ints", "{{ true + 1 }} {{ 1 + false }} {{ true - 1 }} {{ true * 3 }} {{ 3 * true }} {{ true / 2 }} {{ true // 1 }} {{ true % 2 }} {{ 7 % true }} {{ true ** 2 }} {{ -true }} {{ -false }} {{ true + true }} {{ 1.5 + true }}", {}, {}),
+    ("bools-compare", "{{ 1 == true }} {{ 0 == false }} {{ true == 1.0 }} {{ true != 1 }} {{ false < true }} {{ true < 2 }} {{ true >= 1 }} {{ 1 in [true] }} {{ true in [1] }} {{ false in (0,) }} {{ none == false }} {{ true == 'True' }}", {}, {}),
+    ("bools-repeat", "{{ true * 'ab' }}|{{ 'ab' * false }}|{{ [1] * true }}|{{ false * [1] }}", {}, {}),
+    ("bools-from-context", "{{ t + 1 }} {{ f * 2 }} {{ t == 1 }} {{ 0 == f }}", {"t": True, "f": False}, {}),
+    ("bool-plus-str", "{{ true + 'a' }}", {}, {}),
+    ("percent-any", "{{ '%d items' % 3 }} {{ '%s' % none }} {{ '%s' % [1, 2] }} {{ '%d' % true }} {{ '%s' % false }} {{ '%5.1f' % 2.25 }} {{ '%s' % 'x' }} {{ '%r' % 'x' }} {{ '%x' % 255 }} {{ '100%%' % () }}", {}, {}),
+    ("percent-mapping", "{{ '%(a)s-%(b)d' % d }} {{ '%s' % {'k': 1} }} {{ '%(k)r' % {'k': 'v'} }}", {"d": {"a": "x", "b": 2}}, {}),
 ])
 
 group("statements")([
