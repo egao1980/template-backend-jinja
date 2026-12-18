@@ -331,9 +331,10 @@ capture)."
                        :mapping-p t))
         (%py-percent string args))))
 
-(defmethod template-protocol:template-modulo ((a string) (b jinja-tuple))
+(defmethod template-protocol:template-modulo (syntax (a string) (b jinja-tuple))
   "Python's str % tuple: printf-style formatting with the tuple's items as
-the positional arguments (#35)."
+the positional arguments (#35). Any syntax: the tuple is Jinja's value."
+  (declare (ignore syntax))
   (%py-percent a (coerce (%seq b) 'list)))
 
 (defpy %f-float "float" (value (default 0d0))

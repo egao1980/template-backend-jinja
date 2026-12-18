@@ -82,18 +82,22 @@
 (defmethod template-protocol:template-get ((object jinja-tuple) key)
   (template-protocol:template-get (jinja-tuple-items object) key))
 
-(defmethod template-protocol:template-equal ((a jinja-tuple) b)
+(defmethod template-protocol:template-equal (syntax (a jinja-tuple) b)
+  (declare (ignore syntax))
   (%py-eq a b))
 
-(defmethod template-protocol:template-equal (a (b jinja-tuple))
+(defmethod template-protocol:template-equal (syntax a (b jinja-tuple))
+  (declare (ignore syntax))
   (%py-eq a b))
 
-(defmethod template-protocol:template-compare ((a jinja-tuple) (b jinja-tuple))
+(defmethod template-protocol:template-compare (syntax (a jinja-tuple) (b jinja-tuple))
+  (declare (ignore syntax))
   (cond ((%py-lt a b) -1)
         ((%py-lt b a) 1)
         (t 0)))
 
-(defmethod template-protocol:template-contains-p ((container jinja-tuple) item)
+(defmethod template-protocol:template-contains-p (syntax (container jinja-tuple) item)
+  (declare (ignore syntax))
   (%py-in item container))
 
 (defmethod template-protocol:template-string ((value jinja-tuple))

@@ -1,12 +1,12 @@
 (defsystem "template-backend-jinja"
-  :version "0.11.0"
+  :version "0.12.0"
   :description "Jinja front end for template-protocol: Jinja 3.1 source to the template IR, jinja2.ext.i18n on i18n-protocol catalogs, Hugging Face chat-template preset (T1)"
   :author "Nikolai Matiushev"
   :license "MIT"
   ;; template-protocol: the IR, registries, conditions and emitters.
   ;; json-protocol: the context data model; tojson through ENCODE :style :python.
   ;; i18n-protocol: message catalogs for jinja2.ext.i18n (MAKE-JINJA-ENVIRONMENT :I18N T).
-  :depends-on ((:version "template-protocol" "0.12.0")
+  :depends-on ((:version "template-protocol" "0.13.0")
                (:version "json-protocol" "0.3.0")
                (:version "i18n-protocol" "0.2.0"))
   :pathname "src"
@@ -18,6 +18,7 @@
                (:file "lexer")
                (:file "parser")
                (:file "runtime")
+               (:file "operators")
                (:file "i18n")
                (:file "registry")
                (:file "environment"))
@@ -41,7 +42,9 @@
                (:file "limits-test")
                (:file "i18n-test")
                (:file "review-test")
-               (:file "followup-test"))
+               (:file "followup-test")
+               ;; 0.12.0: Python operator rules (#35)
+               (:file "operators-test"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))
