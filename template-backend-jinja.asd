@@ -26,7 +26,8 @@
 
 (defsystem "template-backend-jinja/tests"
   :description "Sealed T1 contract: parser tables, syntax errors, Jinja 3.1 conformance corpus, Hugging Face chat-template corpus, jinja2.ext.i18n corpus"
-  :depends-on ("template-backend-jinja" (:version "rove" "0.11.1")
+  :depends-on ("template-backend-jinja" (:version "rove" "0.15.1")
+               (:version "rove-fixtures" "0.1.2")
                (:version "i18n-protocol" "0.2.0"))
   :pathname "tests"
   :serial t
